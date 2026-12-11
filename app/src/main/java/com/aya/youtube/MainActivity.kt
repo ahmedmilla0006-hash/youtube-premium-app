@@ -214,6 +214,12 @@ class MainActivity : Activity() {
     }
 
     private fun selectTab(tab: String) {
+        if (playerExpanded && currentVideo != null) {
+            playerExpanded = false
+            miniHost.removeAllViews()
+            movePlayerTo(miniHost)
+            miniBar.visibility = View.VISIBLE
+        }
         currentTab = tab
         updateNavigation()
         when (tab) {
@@ -516,6 +522,7 @@ class MainActivity : Activity() {
         })
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
+        loadEmbeddedVideo(video.id)
     }
 
     private fun ensurePlayer(): WebView {
