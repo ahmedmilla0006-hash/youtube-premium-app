@@ -1,6 +1,16 @@
 package com.ypremium.app
 
 import android.app.Activity
+import android.os.CancellationSignal
+import androidx.credentials.CredentialManager
+import androidx.credentials.CredentialManagerCallback
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetCredentialResponse
+import androidx.credentials.exceptions.GetCredentialException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
@@ -46,6 +56,9 @@ class MainActivity : Activity() {
     private val muted = Color.rgb(170, 170, 170)
     private val red = Color.rgb(255, 0, 0)
     private val executor = Executors.newFixedThreadPool(5)
+    private val credentialManager by lazy { CredentialManager.create(this) }
+    private val mainExecutor = java.util.concurrent.Executor { command -> runOnUiThread(command) }
+    private val webClientId = "613363252350-7omn91ocjhsb0gtrpli9972as6trnpc4.apps.googleusercontent.com"
 
     private lateinit var root: LinearLayout
     private lateinit var contentArea: FrameLayout
@@ -226,8 +239,8 @@ class MainActivity : Activity() {
         when (tab) {
             "الرئيسية" -> showHome()
             "Shorts" -> showShorts()
-            "الاشتراكات" -> showNotice("الاشتراكات", "ستظهر قنواتك هنا بعد إضافة تسجيل الدخول الرسمي بحساب Google.")
-            else -> showNotice("أنت", "هنا ستكون المكتبة وسجل المشاهدة وقوائم التشغيل بعد ربط الحساب.")
+            "الاشتراكات" -> showNotice("الاشتراكات", "ستظهر اشتراكاتك بعد ربط الحساب، مع مراعاة ما تسمح به واجهات YouTube الرسمية.")
+            else -> showAccountPage()
         }
         if (currentVideo != null && !playerExpanded) miniBar.visibility = View.VISIBLE
     }
@@ -784,6 +797,81 @@ class MainActivity : Activity() {
         miniBar.visibility = View.GONE
         playerExpanded = false
         showHome()
+    }
+
+    private fun showAccountPage() {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(24), dp(20), dp(20))
+        }
+        val prefs = getSharedPreferences("ypremium_account", MODE_PRIVATE)
+        val email = prefs.getString("email", null)
+        val name = prefs.getString("name", null)
+        page.addView(label("حساب Y Premium", 23f, white, true))
+        page.addView(label(
+            if (email.isNullOrBlank()) "سجّل الدخول بحساب Google للوصول إلى ميزات الحساب." else "تم تسجيل الدخول\\n${name.orEmpty()}\\n$email",
+            14f, muted
+        ).apply { setPadding(0, dp(14), 0, dp(18)) })
+        val actionText = if (email.isNullOrBlank()) "المتابعة باستخدام Google" else "تسجيل الخروج"
+        page.addView(label(actionText, 15f, if (email.isNullOrBlank()) Color.BLACK else white, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(if (email.isNullOrBlank()) white else chip, 24f)
+            setPadding(dp(18), dp(13), dp(18), dp(13))
+            setOnClickListener {
+                if (email.isNullOrBlank()) startGoogleSignIn()
+                else {
+                    prefs.edit().clear().apply()
+                    showAccountPage()
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, dp(50)))
+        page.addView(label(
+            "تسجيل الدخول يعرّف حساب Google داخل التطبيق. الوصول إلى الاشتراكات وسجل المشاهدة يتطلب صلاحيات YouTube المناسبة، وسيُضاف كل منها بشكل منفصل.",
+            12f, muted
+        ).apply { setPadding(0, dp(18), 0, 0) })
+        contentArea.removeAllViews()
+        contentArea.addView(wrapScroll(page))
+        if (currentVideo != null && !playerExpanded) miniBar.visibility = View.VISIBLE
+    }
+
+    private fun startGoogleSignIn() {
+        val googleIdOption = GetGoogleIdOption.Builder()
+            .setServerClientId(webClientId)
+            .setFilterByAuthorizedAccounts(false)
+            .setAutoSelectEnabled(false)
+            .build()
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(googleIdOption)
+            .build()
+        try {
+            credentialManager.getCredentialAsync(
+                this, request, CancellationSignal(), mainExecutor,
+                object : CredentialManagerCallback<GetCredentialResponse, GetCredentialException> {
+                    override fun onResult(result: GetCredentialResponse) {
+                        val credential = result.credential
+                        if (credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                            try {
+                                val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
+                                getSharedPreferences("ypremium_account", MODE_PRIVATE).edit()
+                                    .putString("name", googleCredential.displayName.orEmpty())
+                                    .putString("email", googleCredential.id)
+                                    .apply()
+                                showAccountPage()
+                            } catch (_: GoogleIdTokenParsingException) {
+                                showNotice("تعذر تسجيل الدخول", "لم نتمكن من قراءة بيانات اعتماد Google. حاول مرة أخرى.")
+                            }
+                        } else {
+                            showNotice("تعذر تسجيل الدخول", "نوع بيانات الاعتماد المستلمة غير مدعوم.")
+                        }
+                    }
+                    override fun onError(e: GetCredentialException) {
+                        showNotice("تعذر تسجيل الدخول", "لم يكتمل تسجيل الدخول بحساب Google. تحقق من إعداد OAuth واتصال الإنترنت ثم حاول مجدداً.")
+                    }
+                }
+            )
+        } catch (_: Exception) {
+            showNotice("تعذر تسجيل الدخول", "تعذر بدء تسجيل الدخول. تحقق من إعداد OAuth ثم حاول مجدداً.")
+        }
     }
 
     private fun showNotice(title: String, message: String) {
