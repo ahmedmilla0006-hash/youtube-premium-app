@@ -224,12 +224,11 @@ class MainActivity : Activity() {
             else requestSearchSuggestions(searchBox.text.toString())
         }
 
-        contentArea = FrameLayout(this)
-        contentArea.addView(suggestionsPanel, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
+        root.addView(suggestionsPanel, LinearLayout.LayoutParams(-1, -2).apply {
             leftMargin = dp(8)
             rightMargin = dp(8)
-            topMargin = dp(4)
         })
+        contentArea = FrameLayout(this)
         root.addView(contentArea, LinearLayout.LayoutParams(-1, 0, 1f))
 
         miniBar = LinearLayout(this).apply {
