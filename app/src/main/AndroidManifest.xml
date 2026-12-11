@@ -3,7 +3,7 @@
 
     <application
         android:allowBackup="true"
-        android:label="YouTube"
+        android:label="Y Premium"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:supportsRtl="true"
         android:hardwareAccelerated="true">
