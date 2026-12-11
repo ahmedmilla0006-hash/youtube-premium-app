@@ -779,6 +779,101 @@ class MainActivity : Activity() {
         }
     } catch (_: Exception) { "" }
 
+
+    private fun youtubeApiCall(path: String, method: String = "GET", body: JSONObject? = null): Pair<Int, JSONObject> {
+        val token = youtubeAccessToken ?: throw IllegalStateException("يجب ربط حساب YouTube أولاً.")
+        val connection = (URL("https://www.googleapis.com/youtube/v3/$path").openConnection() as HttpURLConnection)
+        try {
+            connection.requestMethod = method
+            connection.connectTimeout = 12000
+            connection.readTimeout = 15000
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: "{}")
+            return code to json
+        } finally { connection.disconnect() }
+    }
+
+    private fun rateVideo(videoId: String) {
+        if (youtubeAccessToken.isNullOrBlank()) { requestYoutubeAuthorization(); return }
+        executor.execute {
+            try {
+                val (code, _) = youtubeApiCall("videos/rate?id=${URLEncoder.encode(videoId, "UTF-8")}&rating=like", "POST")
+                runOnUiThread {
+                    showNotice(if (code in 200..299) "تم تسجيل الإعجاب" else "تعذر تسجيل الإعجاب",
+                        if (code == 204) "أُرسل الإعجاب إلى YouTube." else "رمز الاستجابة: $code. قد تحتاج إعادة منح الصلاحية.")
+                }
+            } catch (e: Exception) { runOnUiThread { showNotice("الإعجاب", e.message ?: "تعذر الاتصال") } }
+        }
+    }
+
+    private fun subscribeToChannel(channelId: String) {
+        if (channelId.isBlank()) { showNotice("الاشتراك", "معرّف القناة غير متاح لهذا الفيديو."); return }
+        if (youtubeAccessToken.isNullOrBlank()) { requestYoutubeAuthorization(); return }
+        executor.execute {
+            try {
+                val body = JSONObject().put("snippet", JSONObject().put("resourceId",
+                    JSONObject().put("kind", "youtube#channel").put("channelId", channelId)))
+                val (code, json) = youtubeApiCall("subscriptions?part=snippet", "POST", body)
+                runOnUiThread {
+                    showNotice(if (code in 200..299) "تم الاشتراك" else "تعذر الاشتراك",
+                        if (code in 200..299) "أصبحت مشتركاً في القناة." else json.optJSONObject("error")?.optString("message") ?: "HTTP $code")
+                }
+            } catch (e: Exception) { runOnUiThread { showNotice("الاشتراك", e.message ?: "تعذر الاتصال") } }
+        }
+    }
+
+    private fun loadVideoComments(videoId: String, target: LinearLayout) {
+        val token = youtubeAccessToken ?: return
+        executor.execute {
+            try {
+                val (code, json) = youtubeApiCall("commentThreads?part=snippet,replies&videoId=${URLEncoder.encode(videoId, "UTF-8")}&maxResults=15&order=relevance")
+                val rows = mutableListOf<Pair<String, String>>()
+                if (code in 200..299) {
+                    val items = json.optJSONArray("items")
+                    for (i in 0 until (items?.length() ?: 0)) {
+                        val top = items!!.optJSONObject(i)?.optJSONObject("snippet")?.optJSONObject("topLevelComment")?.optJSONObject("snippet") ?: continue
+                        rows.add(top.optString("authorDisplayName") to top.optString("textDisplay"))
+                    }
+                }
+                runOnUiThread {
+                    if (target.parent == null) return@runOnUiThread
+                    target.removeAllViews()
+                    if (code !in 200..299) target.addView(label("تعذر جلب التعليقات. قد تكون مغلقة أو تتطلب صلاحية إضافية.", 12f, muted))
+                    else if (rows.isEmpty()) target.addView(label("لا توجد تعليقات ظاهرة.", 12f, muted))
+                    rows.forEach { (author, comment) ->
+                        target.addView(label("$author\\n$comment", 13f, white).apply { setPadding(dp(8), dp(8), dp(8), dp(8)) })
+                    }
+                }
+            } catch (_: Exception) { runOnUiThread { if (target.parent != null) target.addView(label("تعذر تحميل التعليقات.", 12f, muted)) } }
+        }
+    }
+
+    private fun postVideoComment(videoId: String, comment: String, target: LinearLayout) {
+        if (comment.isBlank()) return
+        if (youtubeAccessToken.isNullOrBlank()) { requestYoutubeAuthorization(); return }
+        executor.execute {
+            try {
+                val snippet = JSONObject().put("videoId", videoId).put("topLevelComment",
+                    JSONObject().put("snippet", JSONObject().put("textOriginal", comment)))
+                val (code, json) = youtubeApiCall("commentThreads?part=snippet", "POST", JSONObject().put("snippet", snippet))
+                runOnUiThread {
+                    if (code in 200..299) {
+                        showNotice("تم نشر التعليق", "أُرسل تعليقك إلى YouTube.")
+                        loadVideoComments(videoId, target)
+                    } else showNotice("تعذر نشر التعليق", json.optJSONObject("error")?.optString("message") ?: "HTTP $code")
+                }
+            } catch (e: Exception) { runOnUiThread { showNotice("التعليقات", e.message ?: "تعذر الاتصال") } }
+        }
+    }
+
     private fun openVideo(video: VideoItem) {
         currentVideo = video
         playerExpanded = true
@@ -810,7 +905,7 @@ class MainActivity : Activity() {
             label("♡ إعجاب", 12f, white, true).apply {
                 gravity = Gravity.CENTER; background = rounded(chip, 22f)
                 setPadding(dp(8), dp(10), dp(8), dp(10))
-                setOnClickListener { showNotice("الإعجاب", "يتطلب صلاحية YouTube إضافية وموافقة Google؛ لم نسجل إعجاباً وهمياً.") }
+                setOnClickListener { rateVideo(video.id) }
             },
             label("↗ مشاركة", 12f, white, true).apply {
                 gravity = Gravity.CENTER; background = rounded(chip, 22f)
@@ -852,15 +947,29 @@ class MainActivity : Activity() {
         channelRow.addView(label("اشتراك", 13f, Color.BLACK, true).apply {
             background = rounded(white, 22f)
             setPadding(dp(15), dp(8), dp(15), dp(8))
-            setOnClickListener { showNotice("الاشتراك", "تسجيل الدخول وإدارة الاشتراكات ستُضاف لاحقاً.") }
+            setOnClickListener { subscribeToChannel(video.channelId) }
         })
         page.addView(channelRow)
         page.addView(label("التعليقات", 16f, white, true).apply {
             setPadding(dp(14), dp(15), dp(14), dp(6))
         })
-        page.addView(label("ستظهر التعليقات بعد ربط واجهة YouTube المناسبة.", 12f, muted).apply {
-            setPadding(dp(14), 0, dp(14), dp(20))
-        })
+        val commentsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), dp(18)) }
+        val commentInput = EditText(this).apply {
+            hint = "اكتب تعليقاً…"
+            setTextColor(white); setHintTextColor(muted); setSingleLine(false)
+            minLines = 1; maxLines = 3
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = rounded(chip, 10f)
+        }
+        page.addView(commentInput, LinearLayout.LayoutParams(-1, -2).apply { setMargins(dp(14), 0, dp(14), dp(8)) })
+        page.addView(label("نشر التعليق", 13f, Color.BLACK, true).apply {
+            gravity = Gravity.CENTER; background = rounded(white, 20f)
+            setPadding(dp(16), dp(9), dp(16), dp(9))
+            setOnClickListener { postVideoComment(video.id, commentInput.text.toString(), commentsBox); commentInput.text.clear() }
+        }, LinearLayout.LayoutParams(-2, -2).apply { setMargins(dp(14), 0, dp(14), dp(8)) })
+        page.addView(commentsBox)
+        if (youtubeAccessToken != null) loadVideoComments(video.id, commentsBox)
+        else commentsBox.addView(label("اربط حساب YouTube لعرض التعليقات وكتابتها.", 12f, muted))
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
         loadEmbeddedVideo(video.id)
