@@ -82,6 +82,10 @@ class MainActivity : Activity() {
     private lateinit var searchBox: EditText
     private lateinit var nav: LinearLayout
     private var playerWeb: WebView? = null
+    private var customPlayerView: View? = null
+    private var customPlayerCallback: WebChromeClient.CustomViewCallback? = null
+    private var previousSystemUiVisibility: Int = 0
+    private var previousOrientation: Int = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var currentVideo: VideoItem? = null
     private var currentTab = "الرئيسية"
     private var playerExpanded = false
@@ -1163,6 +1167,36 @@ class MainActivity : Activity() {
             settings.useWideViewPort = true
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             webChromeClient = object : WebChromeClient() {
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view == null) { callback?.onCustomViewHidden(); return }
+                    if (customPlayerView != null) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    customPlayerView = view
+                    customPlayerCallback = callback
+                    previousSystemUiVisibility = window.decorView.systemUiVisibility
+                    previousOrientation = requestedOrientation
+                    (window.decorView as? FrameLayout)?.addView(view, FrameLayout.LayoutParams(-1, -1))
+                    window.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
+                    requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+
+                override fun onHideCustomView() {
+                    val view = customPlayerView ?: return
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    customPlayerView = null
+                    window.decorView.systemUiVisibility = previousSystemUiVisibility
+                    requestedOrientation = previousOrientation
+                    customPlayerCallback?.onCustomViewHidden()
+                    customPlayerCallback = null
+                }
+
                 override fun onReceivedTitle(view: WebView?, title: String?) {
                     super.onReceivedTitle(view, title)
                     if (title != null && title.startsWith("YT_ERROR_")) {
@@ -1778,7 +1812,9 @@ class MainActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        if (playerExpanded && currentVideo != null) {
+        if (customPlayerView != null) {
+            (playerWeb?.webChromeClient as? WebChromeClient)?.onHideCustomView()
+        } else if (playerExpanded && currentVideo != null) {
             minimizePlayer()
         } else if (currentTab != "الرئيسية") {
             selectTab("الرئيسية")
@@ -1788,6 +1824,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        customPlayerView?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        customPlayerView = null
         playerWeb?.stopLoading()
         playerWeb?.destroy()
         executor.shutdownNow()
