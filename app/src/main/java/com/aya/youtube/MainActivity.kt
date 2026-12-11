@@ -399,33 +399,41 @@ class MainActivity : Activity() {
         updateNavigation()
         val page = newFeedPage()
         addCategoryChips(page)
+        addSectionTitle(page, "مقترحة لك")
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
+
         val token = youtubeAccessToken
-        if (!token.isNullOrBlank()) {
-            addSectionTitle(page, "مقترحة من قنوات اشتراكك")
-            addInfoCard(page, "جارٍ اختيار أحدث الفيديوهات من القنوات التي تتابعها…")
-            loadSubscribedFeed(token, page)
-            return
+        if (token.isNullOrBlank()) {
+            val connect = label("اربط حساب YouTube لمزامنة اشتراكاتك", 13f, white, true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(chip, 10f)
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                setOnClickListener { requestYoutubeAuthorization() }
+            }
+            page.addView(connect, LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(dp(12), 0, dp(12), dp(10))
+            })
         }
-        addSectionTitle(page, "مقترحة لك")
-        val connect = label("اربط YouTube لاقتراح فيديوهات من اشتراكاتك", 14f, Color.BLACK, true).apply {
-            gravity = Gravity.CENTER
-            background = rounded(white, 24f)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            setOnClickListener { requestYoutubeAuthorization() }
-        }
-        page.addView(connect, LinearLayout.LayoutParams(-1, dp(48)).apply {
-            setMargins(dp(14), 0, dp(14), dp(10))
-        })
+
         if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
             addInfoCard(page, "يلزم إعداد مفتاح YouTube Data API لعرض الفيديوهات العامة.")
-            return
+        } else {
+            // Render the public home feed immediately; subscription recommendations
+            // load independently below instead of blocking the first screen.
+            loadVideoList(
+                "https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&chart=mostPopular&regionCode=TR&maxResults=20&key=${BuildConfig.YOUTUBE_API_KEY}",
+                page
+            )
         }
-        loadVideoList(
-            "https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&chart=mostPopular&regionCode=TR&maxResults=20&key=${BuildConfig.YOUTUBE_API_KEY}",
-            page
-        )
+
+        if (!token.isNullOrBlank()) {
+            val subscriptionSection = newFeedPage()
+            addSectionTitle(subscriptionSection, "أحدث الفيديوهات من قنوات اشتراكك")
+            addInfoCard(subscriptionSection, "جارٍ تحميل فيديوهات اشتراكاتك…")
+            page.addView(subscriptionSection)
+            loadSubscribedFeed(token, subscriptionSection)
+        }
     }
 
     private fun loadSubscribedFeed(accessToken: String, page: LinearLayout) {
@@ -499,11 +507,11 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (ticket != requestNumber || isFinishing || currentTab != "الرئيسية") return@runOnUiThread
                     if (youtubeAccessToken != accessToken) return@runOnUiThread
-                    page.removeViews(2, (page.childCount - 2).coerceAtLeast(0))
+                    if (page.childCount > 1) page.removeViews(1, page.childCount - 1)
                     if (ordered.isEmpty()) {
                         addInfoCard(page, "لم نعثر على فيديوهات حديثة من قنوات اشتراكك.")
                     } else {
-                        addInfoCard(page, "أحدث الفيديوهات من ${channelIds.size} قناة تتابعها.")
+                        addInfoCard(page, "من ${channelIds.size} قناة تتابعها.")
                         ordered.forEach { addVideoCard(page, it) }
                     }
                 }
@@ -511,7 +519,8 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (ticket == requestNumber && !isFinishing && currentTab == "الرئيسية") {
                         if (e.message.orEmpty().contains("HTTP 401")) youtubeAccessToken = null
-                        addInfoCard(page, "تعذر إعداد المقترحات من اشتراكاتك. افتح «الاشتراكات» وأعد ربط YouTube.")
+                        if (page.childCount > 1) page.removeViews(1, page.childCount - 1)
+                        addInfoCard(page, "تعذر تحميل مقترحات الاشتراكات. يمكنك إعادة ربط حساب YouTube من صفحة الاشتراكات.")
                     }
                 }
             }
