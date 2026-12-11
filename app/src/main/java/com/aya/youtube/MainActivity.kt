@@ -82,6 +82,9 @@ class MainActivity : Activity() {
     private lateinit var miniTitle: TextView
     private lateinit var searchBox: EditText
     private lateinit var nav: LinearLayout
+    private lateinit var navFrame: FrameLayout
+    private var startupIcon: ImageView? = null
+    private var startupAnimator: android.animation.ValueAnimator? = null
     private var playerWeb: WebView? = null
     private var customPlayerView: View? = null
     private var customPlayerCallback: WebChromeClient.CustomViewCallback? = null
@@ -208,7 +211,8 @@ class MainActivity : Activity() {
             // Lift the app navigation farther from Android's system navigation controls.
             setPadding(dp(3), dp(4), dp(3), dp(30))
         }
-        root.addView(nav, LinearLayout.LayoutParams(-1, dp(84)))
+        navFrame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); addView(nav, FrameLayout.LayoutParams(-1, -1)) }
+        root.addView(navFrame, LinearLayout.LayoutParams(-1, dp(84)))
         setContentView(root)
         updateNavigation()
     }
@@ -220,6 +224,22 @@ class MainActivity : Activity() {
             setOnClickListener { action() }
         }
 
+    private fun showStartupProgress(show: Boolean) {
+        startupAnimator?.cancel()
+        startupIcon?.let { navFrame.removeView(it) }
+        startupIcon = null
+        if (!show || isFinishing) return
+        val icon = ImageView(this).apply { setImageResource(R.mipmap.ic_launcher); scaleType = ImageView.ScaleType.FIT_CENTER; elevation = dp(8).toFloat() }
+        startupIcon = icon
+        navFrame.addView(icon, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.START))
+        navFrame.post {
+            val maxX = (navFrame.width - dp(22)).coerceAtLeast(0).toFloat()
+            startupAnimator = android.animation.ValueAnimator.ofFloat(0f, maxX).apply {
+                duration = 1150L; repeatCount = android.animation.ValueAnimator.INFINITE; repeatMode = android.animation.ValueAnimator.REVERSE
+                addUpdateListener { icon.translationX = it.animatedValue as Float }; start()
+            }
+        }
+    }
     private fun updateNavigation() {
         nav.removeAllViews()
         val tabs = listOf(
@@ -270,6 +290,7 @@ class MainActivity : Activity() {
         currentTab = "الرئيسية"
         updateNavigation()
         val page = newFeedPage()
+        showStartupProgress(true)
         addCategoryChips(page)
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
@@ -291,6 +312,7 @@ class MainActivity : Activity() {
             setMargins(dp(14), 0, dp(14), dp(10))
         })
         if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
+            showStartupProgress(false)
             addInfoCard(page, "يلزم إعداد مفتاح YouTube Data API لعرض الفيديوهات العامة.")
             return
         }
@@ -321,7 +343,7 @@ class MainActivity : Activity() {
                     }
                     pageToken = json.optString("nextPageToken").takeIf { it.isNotBlank() && it != "null" }
                     pages++
-                } while (pageToken != null && pages < 5)
+                } while (pageToken != null && pages < 1)
 
                 if (channelIds.isEmpty()) throw IllegalStateException("No subscribed channels")
                 val uploadsByChannel = LinkedHashMap<String, Pair<String, String>>()
@@ -341,40 +363,30 @@ class MainActivity : Activity() {
                 }
 
                 val videos = java.util.Collections.synchronizedList(ArrayList<VideoItem>())
-                val playlists = uploadsByChannel.entries.toList()
-                val latch = java.util.concurrent.CountDownLatch(playlists.size)
-                playlists.forEach { entry ->
-                    executor.execute {
-                        try {
-                            val url = "https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&playlistId=" +
-                                URLEncoder.encode(entry.value.first, "UTF-8") + "&maxResults=4"
-                            val json = fetchYoutubeJson(url, accessToken)
-                            val items = json.optJSONArray("items")
-                            if (items != null) for (i in 0 until items.length()) {
-                                val snippet = items.optJSONObject(i)?.optJSONObject("snippet") ?: continue
-                                val videoId = snippet.optJSONObject("resourceId")?.optString("videoId").orEmpty()
-                                if (videoId.isBlank() || videoId == "null") continue
-                                val thumbs = snippet.optJSONObject("thumbnails")
-                                val thumb = thumbs?.optJSONObject("high")?.optString("url")
-                                    ?: thumbs?.optJSONObject("medium")?.optString("url")
-                                    ?: thumbs?.optJSONObject("default")?.optString("url").orEmpty()
-                                videos.add(VideoItem(
-                                    videoId,
-                                    snippet.optString("title", "فيديو"),
-                                    snippet.optString("channelTitle", entry.value.second),
-                                    "",
-                                    snippet.optString("publishedAt").take(10),
-                                    thumb,
-                                    snippet.optString("videoOwnerChannelId")
-                                ))
-                            }
-                        } catch (_: Exception) {
-                        } finally {
-                            latch.countDown()
+                val playlists = uploadsByChannel.entries.take(12).toList()
+                playlists.chunked(4).forEach { batch ->
+                    val latch = java.util.concurrent.CountDownLatch(batch.size)
+                    batch.forEach { entry ->
+                        executor.execute {
+                            try {
+                                val url = "https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&playlistId=" +
+                                    URLEncoder.encode(entry.value.first, "UTF-8") + "&maxResults=4"
+                                val json = fetchYoutubeJson(url, accessToken)
+                                val items = json.optJSONArray("items")
+                                if (items != null) for (i in 0 until items.length()) {
+                                    val snippet = items.optJSONObject(i)?.optJSONObject("snippet") ?: continue
+                                    val videoId = snippet.optJSONObject("resourceId")?.optString("videoId").orEmpty()
+                                    if (videoId.isBlank() || videoId == "null") continue
+                                    val thumbs = snippet.optJSONObject("thumbnails")
+                                    val thumb = thumbs?.optJSONObject("high")?.optString("url") ?: thumbs?.optJSONObject("medium")?.optString("url") ?: thumbs?.optJSONObject("default")?.optString("url").orEmpty()
+                                    videos.add(VideoItem(videoId, snippet.optString("title", "فيديو"), snippet.optString("channelTitle", entry.value.second), "", snippet.optString("publishedAt").take(10), thumb, snippet.optString("videoOwnerChannelId")))
+                                }
+                            } catch (_: Exception) {
+                            } finally { latch.countDown() }
                         }
                     }
+                    latch.await(12, java.util.concurrent.TimeUnit.SECONDS)
                 }
-                latch.await(45, java.util.concurrent.TimeUnit.SECONDS)
                 val ordered = synchronized(videos) {
                     videos.distinctBy { it.id }.sortedByDescending { it.age }.take(30)
                 }
@@ -382,6 +394,7 @@ class MainActivity : Activity() {
                     if (ticket != requestNumber || isFinishing || currentTab != "الرئيسية") return@runOnUiThread
                     if (youtubeAccessToken != accessToken) return@runOnUiThread
                     page.removeViews(2, (page.childCount - 2).coerceAtLeast(0))
+                    showStartupProgress(false)
                     if (ordered.isEmpty()) {
                         addInfoCard(page, "لم نعثر على فيديوهات حديثة من قنوات اشتراكك.")
                     } else {
@@ -392,6 +405,7 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     if (ticket == requestNumber && !isFinishing && currentTab == "الرئيسية") {
+                        showStartupProgress(false)
                         if (e.message.orEmpty().contains("HTTP 401")) youtubeAccessToken = null
                         addInfoCard(page, "تعذر إعداد المقترحات من اشتراكاتك. افتح «الاشتراكات» وأعد ربط YouTube.")
                     }
