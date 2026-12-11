@@ -439,7 +439,6 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 runOnUiThread {
                     if (ticket == requestNumber && !isFinishing && currentTab == "الرئيسية") {
-                        showStartupProgress(false)
                         if (e.message.orEmpty().contains("HTTP 401")) youtubeAccessToken = null
                         addInfoCard(page, "تعذر إعداد المقترحات من اشتراكاتك. افتح «الاشتراكات» وأعد ربط YouTube.")
                     }
