@@ -944,8 +944,7 @@ class MainActivity : Activity() {
                     subscriptions.forEach { item ->
                         val snippet = item.optJSONObject("snippet") ?: return@forEach
                         val title = snippet.optString("title", "قناة YouTube")
-                        val channelId = snippet.optString("resourceId")
-                            .let { JSONObject(it).optString("channelId") }
+                        val channelId = snippet.optJSONObject("resourceId")?.optString("channelId").orEmpty()
                         val row = LinearLayout(this).apply {
                             orientation = LinearLayout.VERTICAL
                             setPadding(dp(12), dp(12), dp(12), dp(12))
