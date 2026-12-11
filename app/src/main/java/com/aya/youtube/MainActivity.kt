@@ -647,7 +647,7 @@ class MainActivity : Activity() {
                 connection.disconnect()
                 if (code !in 200..299) throw IllegalStateException("HTTP $code")
                 val items = json.optJSONArray("items")
-                val results = ArrayList<Pair<String, String>>()
+                val results = ArrayList<VideoItem>()
                 if (items != null) for (i in 0 until items.length()) {
                     val item = items.optJSONObject(i) ?: continue
                     val snippet = item.optJSONObject("snippet") ?: continue
@@ -657,25 +657,44 @@ class MainActivity : Activity() {
                         "playlist" -> id.optString("playlistId")
                         else -> id.optString("videoId")
                     }
-                    if (resourceId.isNotBlank() && resourceId != "null") {
-                        results.add(resourceId to snippet.optString("title", "YouTube"))
-                    }
+                    if (resourceId.isBlank() || resourceId == "null") continue
+                    val thumbs = snippet.optJSONObject("thumbnails")
+                    val thumbnail = thumbs?.optJSONObject("maxres")?.optString("url")
+                        ?.takeIf { !it.isNullOrBlank() }
+                        ?: thumbs?.optJSONObject("high")?.optString("url")
+                            ?.takeIf { !it.isNullOrBlank() }
+                        ?: thumbs?.optJSONObject("medium")?.optString("url").orEmpty()
+                    val channelId = snippet.optString("channelId")
+                    val published = snippet.optString("publishedAt").take(10)
+                    results.add(
+                        VideoItem(
+                            resourceId,
+                            snippet.optString("title", "YouTube"),
+                            snippet.optString("channelTitle", "YouTube"),
+                            "",
+                            published,
+                            thumbnail,
+                            channelId
+                        )
+                    )
                 }
                 runOnUiThread {
                     if (ticket != requestNumber || isFinishing) return@runOnUiThread
-                    if (results.isEmpty()) addInfoCard(page, "لا توجد نتائج مطابقة.")
-                    else results.forEach { (id, name) ->
-                        page.addView(label("▶  $name", 14f, white, true).apply {
-                            setPadding(dp(13), dp(13), dp(13), dp(13))
-                            background = rounded(panel, 12f)
-                            setOnClickListener {
-                                when (type) {
-                                    "channel" -> openChannel(id, name)
-                                    "playlist" -> openPlaylist(id, name)
-                                    else -> openVideo(VideoItem(id, name, "YouTube", "", "", ""))
+                    if (results.isEmpty()) {
+                        addInfoCard(page, "لا توجد نتائج مطابقة.")
+                    } else if (type == "video") {
+                        results.forEach { video -> addVideoCard(page, video) }
+                    } else {
+                        results.forEach { resultItem ->
+                            page.addView(label("▶  " + resultItem.title + "\\n" + resultItem.channel, 14f, white, true).apply {
+                                setPadding(dp(13), dp(13), dp(13), dp(13))
+                                background = rounded(panel, 12f)
+                                setOnClickListener {
+                                    if (type == "channel") openChannel(resultItem.id, resultItem.title)
+                                    else openPlaylist(resultItem.id, resultItem.title)
                                 }
-                            }
-                        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+                            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -961,6 +980,13 @@ class MainActivity : Activity() {
             contentDescription = video.title
         }
         card.addView(image)
+        image.post {
+            val availableWidth = image.width
+            if (availableWidth > 0) {
+                val targetHeight = (availableWidth * 9f / 16f).toInt()
+                image.layoutParams = image.layoutParams.apply { height = targetHeight }
+            }
+        }
         val details = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(12), dp(9), dp(12), 0)
