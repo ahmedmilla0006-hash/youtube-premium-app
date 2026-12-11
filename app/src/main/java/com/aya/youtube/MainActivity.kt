@@ -1333,6 +1333,11 @@ class MainActivity : Activity() {
     }
 
     private fun openVideo(video: VideoItem) {
+        // Leaving search results for a selected video must close the entire
+        // search UI, not merely hide the suggestion list or keyboard.
+        exitSearchMode()
+        suggestionsPanel.removeAllViews()
+        suggestionsPanel.visibility = View.GONE
         currentVideo = video
         rememberVideo(video)
         playerExpanded = true
