@@ -1125,6 +1125,121 @@ class MainActivity : Activity() {
         }
     }
 
+
+    // Local library: these entries stay on this device and are not written to YouTube.
+    private fun libraryPrefs() = getSharedPreferences("ypremium_library", MODE_PRIVATE)
+
+    private fun videoJson(video: VideoItem) = JSONObject().apply {
+        put("id", video.id); put("title", video.title); put("channel", video.channel)
+        put("views", video.views); put("age", video.age); put("thumbnail", video.thumbnail)
+    }
+
+    private fun parseVideo(obj: JSONObject): VideoItem? {
+        val id = obj.optString("id")
+        if (id.isBlank()) return null
+        return VideoItem(id, obj.optString("title"), obj.optString("channel"),
+            obj.optString("views"), obj.optString("age"), obj.optString("thumbnail"))
+    }
+
+    private fun readVideoList(key: String): MutableList<VideoItem> {
+        val arr = try { org.json.JSONArray(libraryPrefs().getString(key, "[]")) } catch (_: Exception) { org.json.JSONArray() }
+        val result = mutableListOf<VideoItem>()
+        for (i in 0 until arr.length()) parseVideo(arr.optJSONObject(i) ?: continue)?.let { result.add(it) }
+        return result
+    }
+
+    private fun writeVideoList(key: String, videos: List<VideoItem>) {
+        val arr = org.json.JSONArray()
+        videos.forEach { arr.put(videoJson(it)) }
+        libraryPrefs().edit().putString(key, arr.toString()).apply()
+    }
+
+    private fun rememberVideo(video: VideoItem) {
+        val list = readVideoList("history")
+        list.removeAll { it.id == video.id }
+        list.add(0, video)
+        writeVideoList("history", list.take(100))
+    }
+
+    private fun rememberSearch(query: String) {
+        val list = libraryPrefs().getString("search_history", "").orEmpty().split("\\n")
+            .filter { it.isNotBlank() && !it.equals(query, true) }.toMutableList()
+        list.add(0, query)
+        libraryPrefs().edit().putString("search_history", list.take(20).joinToString("\\n")).apply()
+    }
+
+    private fun isInWatchLater(id: String) = readVideoList("watch_later").any { it.id == id }
+
+    private fun toggleWatchLater(video: VideoItem): Boolean {
+        val list = readVideoList("watch_later")
+        val exists = list.any { it.id == video.id }
+        if (exists) list.removeAll { it.id == video.id } else list.add(0, video)
+        writeVideoList("watch_later", list)
+        return !exists
+    }
+
+    private fun showLibraryPage() {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(18), dp(16), dp(24))
+        }
+        page.addView(label("مكتبتك", 24f, white, true))
+        page.addView(label("محفوظة محلياً على هذا الجهاز", 12f, muted).apply {
+            setPadding(0, dp(4), 0, dp(15))
+        })
+        fun addSection(title: String, key: String) {
+            page.addView(label(title, 17f, white, true).apply {
+                setPadding(0, dp(14), 0, dp(8))
+            })
+            val videos = readVideoList(key)
+            if (videos.isEmpty()) {
+                page.addView(label("لا توجد فيديوهات بعد", 13f, muted))
+            } else videos.forEach { video ->
+                page.addView(label("▶  ${video.title}\n${video.channel}", 14f, white).apply {
+                    setPadding(dp(12), dp(12), dp(12), dp(12))
+                    background = rounded(panel, 12f)
+                    setOnClickListener { openVideo(video) }
+                }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+            }
+        }
+        addSection("المشاهدة لاحقاً", "watch_later")
+        addSection("سجل المشاهدة", "history")
+        page.addView(label("مسح سجل المشاهدة", 13f, 0xFFFF7777.toInt(), true).apply {
+            setPadding(0, dp(18), 0, dp(10))
+            setOnClickListener {
+                libraryPrefs().edit().remove("history").apply()
+                showLibraryPage()
+            }
+        })
+        contentArea.removeAllViews()
+        contentArea.addView(wrapScroll(page))
+    }
+
+    private fun showSettingsPage() {
+        val prefs = getSharedPreferences("ypremium_settings", MODE_PRIVATE)
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(22), dp(20), dp(24))
+        }
+        page.addView(label("الإعدادات", 24f, white, true))
+        page.addView(label("إعدادات التطبيق", 13f, muted).apply { setPadding(0, dp(5), 0, dp(18)) })
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        row.addView(label("تشغيل الفيديو تلقائياً", 15f, white), LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(android.widget.Switch(this).apply {
+            isChecked = prefs.getBoolean("autoplay", true)
+            setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("autoplay", checked).apply() }
+        })
+        page.addView(row)
+        page.addView(label("الجودة والترجمة والتحكم المتقدم تُدار من مشغل YouTube الرسمي داخل الفيديو؛ لا يفرض التطبيق خيارات غير مدعومة.", 13f, muted).apply {
+            setPadding(0, dp(14), 0, dp(18))
+        })
+        contentArea.removeAllViews()
+        contentArea.addView(wrapScroll(page))
+    }
+
     private fun showAccountPage() {
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1152,10 +1267,17 @@ class MainActivity : Activity() {
                 }
             }
         }, LinearLayout.LayoutParams(-1, dp(50)))
-        page.addView(label(
-            "تسجيل الدخول يعرّف حساب Google داخل التطبيق. الوصول إلى الاشتراكات وسجل المشاهدة يتطلب صلاحيات YouTube المناسبة، وسيُضاف كل منها بشكل منفصل.",
-            12f, muted
-        ).apply { setPadding(0, dp(18), 0, 0) })
+        page.addView(label("المكتبة", 16f, white, true).apply {
+            setPadding(0, dp(24), 0, dp(10))
+            setOnClickListener { selectTab("المكتبة") }
+        })
+        page.addView(label("الإعدادات", 16f, white, true).apply {
+            setPadding(0, dp(18), 0, dp(10))
+            setOnClickListener { showSettingsPage() }
+        })
+        page.addView(label("سجل المشاهدة والمشاهدة لاحقاً محفوظان محلياً على الجهاز. إدارة بيانات YouTube تحتاج صلاحياتها الرسمية.", 12f, muted).apply {
+            setPadding(0, dp(18), 0, 0)
+        })
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
         if (currentVideo != null && !playerExpanded) miniBar.visibility = View.VISIBLE
