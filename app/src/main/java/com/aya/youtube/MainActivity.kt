@@ -551,6 +551,10 @@ class MainActivity : Activity() {
         suggestionTicket++
         searchHandler.removeCallbacksAndMessages(null)
         suggestionsPanel.visibility = View.GONE
+        // Hide the soft keyboard after submitting the search.
+        searchBox.clearFocus()
+        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+            .hideSoftInputFromWindow(searchBox.windowToken, 0)
         searchYoutubeResources(q, "video")
     }
 
