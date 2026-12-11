@@ -1188,13 +1188,7 @@ class MainActivity : Activity() {
                 }
 
                 override fun onHideCustomView() {
-                    val view = customPlayerView ?: return
-                    (view.parent as? ViewGroup)?.removeView(view)
-                    customPlayerView = null
-                    window.decorView.systemUiVisibility = previousSystemUiVisibility
-                    requestedOrientation = previousOrientation
-                    customPlayerCallback?.onCustomViewHidden()
-                    customPlayerCallback = null
+                    hideCustomPlayerView()
                 }
 
                 override fun onReceivedTitle(view: WebView?, title: String?) {
@@ -1219,6 +1213,16 @@ class MainActivity : Activity() {
         }
         playerWeb = web
         return web
+    }
+
+    private fun hideCustomPlayerView() {
+        val view = customPlayerView ?: return
+        (view.parent as? ViewGroup)?.removeView(view)
+        customPlayerView = null
+        window.decorView.systemUiVisibility = previousSystemUiVisibility
+        requestedOrientation = previousOrientation
+        customPlayerCallback?.onCustomViewHidden()
+        customPlayerCallback = null
     }
 
     private fun loadEmbeddedVideo(videoId: String) {
@@ -1813,7 +1817,7 @@ class MainActivity : Activity() {
 
     override fun onBackPressed() {
         if (customPlayerView != null) {
-            (playerWeb?.webChromeClient as? WebChromeClient)?.onHideCustomView()
+            hideCustomPlayerView()
         } else if (playerExpanded && currentVideo != null) {
             minimizePlayer()
         } else if (currentTab != "الرئيسية") {
