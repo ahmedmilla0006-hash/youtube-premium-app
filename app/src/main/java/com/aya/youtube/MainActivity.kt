@@ -1,186 +1,643 @@
 package com.aya.youtube
 
 import android.app.Activity
-import android.net.Uri
-import android.os.Bundle
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.*
-import android.graphics.Color
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.Executors
 
+private data class VideoItem(
+    val id: String,
+    val title: String,
+    val channel: String,
+    val views: String,
+    val age: String,
+    val thumbnail: String
+)
+
 class MainActivity : Activity() {
-    private val bg = Color.rgb(15,15,15)
+    private val bg = Color.rgb(15, 15, 15)
+    private val panel = Color.rgb(24, 24, 24)
+    private val chip = Color.rgb(39, 39, 39)
     private val white = Color.WHITE
-    private val muted = Color.LTGRAY
-    private val executor = Executors.newFixedThreadPool(4)
+    private val muted = Color.rgb(170, 170, 170)
+    private val red = Color.rgb(255, 0, 0)
+    private val executor = Executors.newFixedThreadPool(5)
+
     private lateinit var root: LinearLayout
-    private lateinit var content: LinearLayout
-    private lateinit var status: TextView
-    private lateinit var search: EditText
-    private lateinit var web: WebView
+    private lateinit var contentArea: FrameLayout
+    private lateinit var miniBar: LinearLayout
+    private lateinit var miniHost: FrameLayout
+    private lateinit var miniTitle: TextView
+    private lateinit var searchBox: EditText
+    private lateinit var nav: LinearLayout
+    private var playerWeb: WebView? = null
+    private var currentVideo: VideoItem? = null
     private var currentTab = "الرئيسية"
+    private var playerExpanded = false
+    private var requestNumber = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = bg
+        window.navigationBarColor = Color.BLACK
         CookieManager.getInstance().setAcceptCookie(true)
-        buildShell()
-        loadHome()
+        buildAppShell()
+        showHome()
     }
 
-    private fun buildShell() {
-        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(16,12,16,8) }
-        top.addView(TextView(this).apply { text = "▶  YouTube"; textSize = 23f; setTextColor(white); setTypeface(null, android.graphics.Typeface.BOLD) }, LinearLayout.LayoutParams(0,-2,1f))
-        top.addView(TextView(this).apply { text="📺"; textSize=22f; setTextColor(white) })
-        root.addView(top)
-        val searchRow = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(12,4,12,10); gravity=Gravity.CENTER_VERTICAL }
-        search = EditText(this).apply {
-            hint="بحث في YouTube"; setSingleLine(true); textSize=15f; setTextColor(white); setHintTextColor(0xFFAAAAAA.toInt())
-            setPadding(16,0,16,0); background=rounded(0xFF272727.toInt(),28f)
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, radius: Float) =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius.toInt()).toFloat()
         }
-        searchRow.addView(search,LinearLayout.LayoutParams(0,48,1f))
-        searchRow.addView(TextView(this).apply {
-            text="⌕"; textSize=28f; gravity=Gravity.CENTER; setTextColor(white); setPadding(14,0,14,0)
-            setOnClickListener { searchYouTube(search.text.toString()) }
+
+    private fun label(text: String, size: Float = 14f, color: Int = white, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = size
+            setTextColor(color)
+            if (bold) setTypeface(null, Typeface.BOLD)
+        }
+
+    private fun buildAppShell() {
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+        }
+
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(9), dp(14), dp(7))
+        }
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        brand.addView(label("▶", 22f, red, true))
+        brand.addView(label("YouTube", 21f, white, true).apply {
+            setPadding(dp(4), 0, 0, 0)
         })
+        top.addView(brand, LinearLayout.LayoutParams(0, dp(42), 1f))
+        top.addView(topAction("▣") { showNotice("الإشعارات", "ستُفعّل الإشعارات عند إضافة ربط الحساب.") })
+        top.addView(topAction("⌕") { searchBox.requestFocus() })
+        top.addView(topAction("●") { selectTab("أنت") })
+        root.addView(top)
+
+        val searchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(2), dp(12), dp(9))
+        }
+        searchBox = EditText(this).apply {
+            hint = "بحث"
+            textSize = 15f
+            setTextColor(white)
+            setHintTextColor(muted)
+            setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            setPadding(dp(17), 0, dp(17), 0)
+            background = rounded(chip, 30f)
+            setOnEditorActionListener { _, action, event ->
+                if (action == EditorInfo.IME_ACTION_SEARCH ||
+                    (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
+                    searchVideos(text.toString())
+                    true
+                } else false
+            }
+        }
+        searchRow.addView(searchBox, LinearLayout.LayoutParams(0, dp(43), 1f))
+        val searchButton = label("⌕", 27f, white, true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(14), 0, dp(8), 0)
+            setOnClickListener { searchVideos(searchBox.text.toString()) }
+        }
+        searchRow.addView(searchButton, LinearLayout.LayoutParams(dp(48), dp(45)))
         root.addView(searchRow)
-        status=TextView(this).apply { setTextColor(muted); textSize=12f; setPadding(16,2,16,6) }
-        root.addView(status)
-        val scroll=ScrollView(this).apply { isFillViewport=true }
-        content=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(0,0,0,16) }
-        scroll.addView(content)
-        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-        val nav=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER; setPadding(2,8,2,8); setBackgroundColor(0xFF181818.toInt()) }
-        listOf("الرئيسية","Shorts","الاشتراكات","أنت").forEach { label ->
-            nav.addView(TextView(this).apply {
-                text=when(label){"الرئيسية"->"⌂\nالرئيسية";"Shorts"->"▶\nShorts";"الاشتراكات"->"▣\nالاشتراكات";else->"◉\nأنت"}
-                gravity=Gravity.CENTER; textSize=11f; setTextColor(if(label==currentTab) white else 0xFFAAAAAA.toInt())
-                setOnClickListener { selectTab(label) }
-            },LinearLayout.LayoutParams(0,54,1f))
+
+        contentArea = FrameLayout(this)
+        root.addView(contentArea, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        miniBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF292929.toInt())
+            visibility = View.GONE
+            setPadding(dp(8), dp(5), dp(10), dp(5))
         }
-        root.addView(nav)
-        web=WebView(this).apply {
-            settings.javaScriptEnabled=true; settings.domStorageEnabled=true
-            settings.mediaPlaybackRequiresUserGesture=true
-            settings.userAgentString=settings.userAgentString.replace("; wv","")
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this,true)
-            webChromeClient=WebChromeClient()
-            webViewClient=WebViewClient()
+        miniHost = FrameLayout(this)
+        miniBar.addView(miniHost, LinearLayout.LayoutParams(dp(126), dp(71)))
+        miniTitle = label("", 12f, white, true).apply {
+            maxLines = 2
+            setPadding(dp(10), 0, dp(5), 0)
+            setOnClickListener { expandPlayer() }
+        }
+        miniBar.addView(miniTitle, LinearLayout.LayoutParams(0, -1, 1f))
+        miniBar.addView(label("×", 25f, white).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(10), 0, dp(5), 0)
+            setOnClickListener { closePlayer() }
+        })
+        miniBar.setOnClickListener { expandPlayer() }
+        root.addView(miniBar, LinearLayout.LayoutParams(-1, dp(81)))
+
+        nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
             setBackgroundColor(Color.BLACK)
-            visibility=View.GONE
+            setPadding(dp(3), dp(5), dp(3), dp(4))
         }
+        root.addView(nav, LinearLayout.LayoutParams(-1, dp(61)))
         setContentView(root)
+        updateNavigation()
     }
 
-    private fun rounded(color:Int,radius:Float)=android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius=radius }
-    private fun selectTab(tab:String) {
-        currentTab=tab
-        when(tab) {
-            "الرئيسية"->loadHome()
-            "Shorts"->loadShorts()
-            "الاشتراكات"->{ content.removeAllViews(); heading("الاشتراكات"); message("تسجيل الدخول الرسمي غير مفعّل بعد. يمكنك البحث ومشاهدة الفيديوهات المتاحة عبر YouTube.") }
-            else->{ content.removeAllViews(); heading("أنت"); message("سجل المشاهدة والمكتبة الشخصية يتطلبان ربط حساب Google بتفويض OAuth الرسمي.") }
+    private fun topAction(symbol: String, action: () -> Unit): TextView =
+        label(symbol, 21f, white).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(10), 0, dp(10), 0)
+            setOnClickListener { action() }
+        }
+
+    private fun updateNavigation() {
+        nav.removeAllViews()
+        val tabs = listOf(
+            Triple("الرئيسية", "⌂", "الرئيسية"),
+            Triple("Shorts", "▣", "Shorts"),
+            Triple("إنشاء", "+", "إنشاء"),
+            Triple("الاشتراكات", "▤", "الاشتراكات"),
+            Triple("أنت", "◉", "أنت")
+        )
+        tabs.forEach { (title, icon, key) ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setOnClickListener {
+                    if (key == "إنشاء") showNotice("إنشاء", "هذه الصفحة ستُضاف بعد إكمال الواجهة الأساسية.")
+                    else selectTab(key)
+                }
+            }
+            item.addView(label(icon, if (key == currentTab) 23f else 21f, if (key == currentTab) white else 0xFFBBBBBB.toInt()).apply {
+                gravity = Gravity.CENTER
+            })
+            item.addView(label(title, 10f, if (key == currentTab) white else 0xFFBBBBBB.toInt()).apply {
+                gravity = Gravity.CENTER
+            })
+            nav.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
         }
     }
-    private fun heading(s:String) { content.addView(TextView(this).apply { text=s; textSize=21f; setTextColor(white); setPadding(16,14,16,12); setTypeface(null,1) }) }
-    private fun message(s:String) { content.addView(TextView(this).apply { text=s; textSize=14f; setTextColor(muted); setPadding(18,10,18,24) }) }
-    private fun chips() {
-        val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(12,4,12,12) }
-        listOf("الكل","موسيقى","ألعاب","مباشر","أخبار","رياضة").forEachIndexed { i, c ->
-            val b=TextView(this).apply { text=c; textSize=13f; setTextColor(if(i==0) Color.BLACK else white); gravity=Gravity.CENTER; setPadding(16,9,16,9); background=rounded(if(i==0) white else 0xFF272727.toInt(),24f) }
-            row.addView(b,LinearLayout.LayoutParams(-2,-2).apply { rightMargin=8 })
-            b.setOnClickListener { searchYouTube(c) }
+
+    private fun selectTab(tab: String) {
+        currentTab = tab
+        updateNavigation()
+        when (tab) {
+            "الرئيسية" -> showHome()
+            "Shorts" -> showShorts()
+            "الاشتراكات" -> showNotice("الاشتراكات", "ستظهر قنواتك هنا بعد إضافة تسجيل الدخول الرسمي بحساب Google.")
+            else -> showNotice("أنت", "هنا ستكون المكتبة وسجل المشاهدة وقوائم التشغيل بعد ربط الحساب.")
         }
-        content.addView(row)
+        if (currentVideo != null && !playerExpanded) miniBar.visibility = View.VISIBLE
     }
-    private fun loadHome() {
-        content.removeAllViews(); chips(); heading("فيديوهات مقترحة")
-        if(BuildConfig.YOUTUBE_API_KEY.isBlank()) { message("أضف YOUTUBE_API_KEY إلى GitHub Secrets لعرض الفيديوهات والصور المصغّرة."); return }
-        status.text="جارٍ تحميل الفيديوهات الشائعة…"
-        request("https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&chart=mostPopular&regionCode=TR&maxResults=20&key=${BuildConfig.YOUTUBE_API_KEY}")
+
+    private fun showHome() {
+        currentTab = "الرئيسية"
+        updateNavigation()
+        val page = newFeedPage()
+        addCategoryChips(page)
+        addSectionTitle(page, "مقترحة لك")
+        contentArea.removeAllViews()
+        contentArea.addView(wrapScroll(page))
+        if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
+            addInfoCard(page, "يلزم إعداد مفتاح YouTube Data API لعرض الفيديوهات.")
+            return
+        }
+        loadVideoList(
+            "https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&chart=mostPopular&regionCode=TR&maxResults=20&key=${BuildConfig.YOUTUBE_API_KEY}",
+            page
+        )
     }
-    private fun loadShorts() { content.removeAllViews(); heading("Shorts"); message("مقاطع قصيرة للعرض والاستكشاف"); searchYouTube("shorts") }
-    private fun searchYouTube(q:String) {
-        if(q.isBlank()) return
-        if(BuildConfig.YOUTUBE_API_KEY.isBlank()) { status.text="مفتاح API غير موجود في البناء."; return }
-        content.removeAllViews(); heading("نتائج البحث: $q"); status.text="جارٍ البحث…"
-        val encoded=URLEncoder.encode(q,"UTF-8")
-        request("https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=20&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}")
+
+    private fun newFeedPage() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, 0, 0, dp(18))
     }
-    private fun request(endpoint:String) {
+
+    private fun wrapScroll(page: View): ScrollView = ScrollView(this).apply {
+        isFillViewport = true
+        setBackgroundColor(bg)
+        addView(page)
+    }
+
+    private fun addCategoryChips(page: LinearLayout) {
+        val horizontal = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(0, dp(3), 0, dp(12))
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), 0, dp(12), 0)
+        }
+        listOf("الكل", "موسيقى", "مباشر", "ألعاب", "بودكاست", "رياضة", "أخبار", "تعليم").forEachIndexed { index, value ->
+            val item = label(value, 13f, if (index == 0) Color.BLACK else white, index == 0).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(15), dp(8), dp(15), dp(8))
+                background = rounded(if (index == 0) white else chip, 22f)
+                setOnClickListener { if (index != 0) searchVideos(value) }
+            }
+            row.addView(item, LinearLayout.LayoutParams(-2, dp(36)).apply {
+                rightMargin = dp(8)
+            })
+        }
+        horizontal.addView(row)
+        page.addView(horizontal)
+    }
+
+    private fun addSectionTitle(page: LinearLayout, title: String) {
+        page.addView(label(title, 19f, white, true).apply {
+            setPadding(dp(14), dp(5), dp(14), dp(11))
+        })
+    }
+
+    private fun addInfoCard(page: LinearLayout, text: String) {
+        page.addView(label(text, 14f, muted).apply {
+            setPadding(dp(16), dp(18), dp(16), dp(20))
+        })
+    }
+
+    private fun searchVideos(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
+            showNotice("البحث", "مفتاح YouTube Data API غير مضاف إلى إعدادات البناء.")
+            return
+        }
+        val page = newFeedPage()
+        addSectionTitle(page, "نتائج البحث")
+        contentArea.removeAllViews()
+        contentArea.addView(wrapScroll(page))
+        miniBar.visibility = if (currentVideo != null) View.VISIBLE else View.GONE
+        val encoded = URLEncoder.encode(q, "UTF-8")
+        loadVideoList(
+            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=25&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}",
+            page
+        )
+    }
+
+    private fun showShorts() {
+        val page = newFeedPage()
+        addSectionTitle(page, "Shorts")
+        addInfoCard(page, "مقاطع Shorts ستظهر هنا. نبدأ الآن بعرض نتائج المقاطع القصيرة المتاحة عبر البحث.")
+        contentArea.removeAllViews()
+        contentArea.addView(wrapScroll(page))
+        if (BuildConfig.YOUTUBE_API_KEY.isNotBlank()) {
+            val encoded = URLEncoder.encode("#shorts", "UTF-8")
+            loadVideoList(
+                "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=20&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}",
+                page
+            )
+        }
+    }
+
+    private fun loadVideoList(endpoint: String, page: LinearLayout) {
+        val ticket = ++requestNumber
         executor.execute {
+            var connection: HttpURLConnection? = null
             try {
-                val c=URL(endpoint).openConnection() as HttpURLConnection
-                c.connectTimeout=15000; c.readTimeout=15000
-                val code=c.responseCode
-                val body=(if(code in 200..299)c.inputStream else c.errorStream).bufferedReader().use{it.readText()}
-                c.disconnect()
-                val json=JSONObject(body); val items=json.optJSONArray("items")
-                runOnUiThread {
-                    if(items==null || items.length()==0) { status.text="لا توجد نتائج أو انتهت حصة API."; return@runOnUiThread }
-                    status.text="تم تحميل ${items.length()} فيديو"
-                    for(i in 0 until items.length()) {
-                        val item=items.getJSONObject(i); val snippet=item.optJSONObject("snippet") ?: continue
-                        val id=item.optJSONObject("id")?.optString("videoId")?.takeIf{it!="null"}
-                            ?: item.optString("id").takeIf{it.isNotBlank()}
-                        if(id.isNullOrBlank()) continue
-                        addVideoCard(id,snippet)
+                connection = URL(endpoint).openConnection() as HttpURLConnection
+                connection.connectTimeout = 15000
+                connection.readTimeout = 15000
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                val json = JSONObject(body)
+                val items = json.optJSONArray("items")
+                val videos = ArrayList<VideoItem>()
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        val item = items.optJSONObject(i) ?: continue
+                        val snippet = item.optJSONObject("snippet") ?: continue
+                        val idObject = item.optJSONObject("id")
+                        val id = idObject?.optString("videoId")?.takeIf { !it.isNullOrBlank() && it != "null" }
+                            ?: item.optString("id").takeIf { it.isNotBlank() && it != "null" }
+                            ?: continue
+                        val thumbs = snippet.optJSONObject("thumbnails")
+                        val thumb = thumbs?.optJSONObject("maxres")?.optString("url")
+                            ?: thumbs?.optJSONObject("high")?.optString("url")
+                            ?: thumbs?.optJSONObject("medium")?.optString("url")
+                            ?: thumbs?.optJSONObject("default")?.optString("url").orEmpty()
+                        val stats = item.optJSONObject("statistics")
+                        videos.add(
+                            VideoItem(
+                                id,
+                                snippet.optString("title", "فيديو"),
+                                snippet.optString("channelTitle", "YouTube"),
+                                stats?.optString("viewCount").orEmpty(),
+                                snippet.optString("publishedAt").take(10),
+                                thumb
+                            )
+                        )
                     }
                 }
-            } catch(e:Exception) { runOnUiThread { status.text="تعذر الاتصال بـYouTube. تحقق من الإنترنت ومفتاح API." } }
-        }
-    }
-    private fun addVideoCard(id:String,s:JSONObject) {
-        val card=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(0,8,0,18) }
-        val thumb=ImageView(this).apply { scaleType=ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF272727.toInt()); layoutParams=LinearLayout.LayoutParams(-1,205) }
-        card.addView(thumb)
-        val title=TextView(this).apply { text=s.optString("title"); textSize=15f; setTextColor(white); setPadding(14,9,14,2); maxLines=2 }
-        card.addView(title)
-        card.addView(TextView(this).apply { text=s.optString("channelTitle"); textSize=12f; setTextColor(0xFFAAAAAA.toInt()); setPadding(14,2,14,0) })
-        card.setOnClickListener { playYouTube(id) }
-        content.addView(card)
-        val thumbs=s.optJSONObject("thumbnails")
-        val imageUrl=thumbs?.optJSONObject("high")?.optString("url")
-            ?: thumbs?.optJSONObject("medium")?.optString("url")
-            ?: thumbs?.optJSONObject("default")?.optString("url")
-        if(!imageUrl.isNullOrBlank()) executor.execute {
-            try { val conn=URL(imageUrl).openConnection(); conn.connectTimeout=10000; conn.readTimeout=10000
-                val bitmap=BitmapFactory.decodeStream(conn.getInputStream())
-                runOnUiThread { if(bitmap!=null) thumb.setImageBitmap(bitmap) }
-            } catch(_:Exception) {}
-        }
-    }
-    private fun playYouTube(id:String) {
-        content.removeAllViews()
-        heading("مشاهدة الفيديو")
-        val frame=WebView(this).apply {
-            layoutParams=LinearLayout.LayoutParams(-1,230)
-            settings.javaScriptEnabled=true; settings.domStorageEnabled=true
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this,true)
-            webChromeClient=WebChromeClient(); webViewClient=WebViewClient()
-        }
-        content.addView(frame)
-        frame.loadUrl("https://www.youtube.com/embed/$id?playsinline=1")
-        content.addView(TextView(this).apply {
-            text="إذا لم يعمل التضمين لهذا الفيديو، افتحه في تطبيق YouTube."
-            setTextColor(muted); setPadding(16,12,16,8)
-        })
-        content.addView(Button(this).apply {
-            text="فتح في YouTube"; setOnClickListener {
-                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$id")))
+                runOnUiThread {
+                    if (ticket != requestNumber || isFinishing) return@runOnUiThread
+                    if (videos.isEmpty()) {
+                        addInfoCard(page, "لم نعثر على نتائج. تحقق من اتصال الإنترنت وحصة YouTube API.")
+                    } else {
+                        videos.forEach { addVideoCard(page, it) }
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (ticket == requestNumber && !isFinishing) {
+                        addInfoCard(page, "تعذر تحميل الفيديوهات. تحقق من الإنترنت ومفتاح API.")
+                    }
+                }
+            } finally {
+                connection?.disconnect()
             }
-        },LinearLayout.LayoutParams(-1,-2).apply { setMargins(16,4,16,12) })
+        }
     }
-    override fun onDestroy() { executor.shutdownNow(); super.onDestroy() }
+
+    private fun addVideoCard(page: LinearLayout, video: VideoItem) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(4), 0, dp(14))
+        }
+        val image = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(chip)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(210))
+            contentDescription = video.title
+        }
+        card.addView(image)
+        val details = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), dp(9), dp(12), 0)
+            gravity = Gravity.TOP
+        }
+        val avatar = TextView(this).apply {
+            text = video.channel.take(1).uppercase()
+            textSize = 16f
+            setTextColor(white)
+            gravity = Gravity.CENTER
+            background = rounded(0xFF454545.toInt(), 24f)
+        }
+        details.addView(avatar, LinearLayout.LayoutParams(dp(39), dp(39)))
+        val textColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        textColumn.addView(label(video.title, 14f, white, true).apply {
+            maxLines = 2
+            setPadding(dp(10), 0, dp(4), dp(4))
+        })
+        val metadata = buildString {
+            append(video.channel)
+            if (video.views.isNotBlank()) append("  •  ").append(formatViews(video.views)).append(" مشاهدة")
+            if (video.age.isNotBlank()) append("  •  ").append(video.age)
+        }
+        textColumn.addView(label(metadata, 11f, muted).apply {
+            setPadding(dp(10), 0, dp(4), 0)
+            maxLines = 1
+        })
+        details.addView(textColumn, LinearLayout.LayoutParams(0, -2, 1f))
+        details.addView(label("⋮", 20f, muted).apply { gravity = Gravity.TOP })
+        card.addView(details)
+        card.setOnClickListener { openVideo(video) }
+        image.setOnClickListener { openVideo(video) }
+        page.addView(card)
+        if (video.thumbnail.isNotBlank()) {
+            executor.execute {
+                try {
+                    val conn = URL(video.thumbnail).openConnection()
+                    conn.connectTimeout = 10000
+                    conn.readTimeout = 10000
+                    val bitmap = BitmapFactory.decodeStream(conn.getInputStream())
+                    runOnUiThread { if (bitmap != null && !isFinishing) image.setImageBitmap(bitmap) }
+                } catch (_: Exception) { }
+            }
+        }
+    }
+
+    private fun formatViews(raw: String): String = try {
+        val value = raw.toLong()
+        when {
+            value >= 1_000_000 -> String.format("%.1f مليون", value / 1_000_000.0)
+            value >= 1_000 -> String.format("%.1f ألف", value / 1_000.0)
+            else -> value.toString()
+        }
+    } catch (_: Exception) { "" }
+
+    private fun openVideo(video: VideoItem) {
+        currentVideo = video
+        playerExpanded = true
+        miniBar.visibility = View.GONE
+        miniTitle.text = video.title
+        val web = ensurePlayer()
+        movePlayerTo(null)
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bg)
+        }
+        val playerFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(web, FrameLayout.LayoutParams(-1, -1))
+        }
+        page.addView(playerFrame, LinearLayout.LayoutParams(-1, dp(224)))
+        page.addView(label(video.title, 17f, white, true).apply {
+            setPadding(dp(14), dp(12), dp(14), dp(4))
+        })
+        page.addView(label("فيديو على YouTube  •  ${video.channel}", 12f, muted).apply {
+            setPadding(dp(14), 0, dp(14), dp(10))
+        })
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(5), dp(8), dp(10))
+        }
+        listOf("♡  إعجاب", "↗  مشاركة", "▣  حفظ").forEach { text ->
+            actions.addView(label(text, 12f, white, true).apply {
+                gravity = Gravity.CENTER
+                background = rounded(chip, 22f)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setOnClickListener {
+                    showNotice("قريباً", "هذه الوظيفة ستُفعّل في مرحلة الميزات بعد إكمال المشغل.")
+                }
+            }, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                marginStart = dp(4)
+                marginEnd = dp(4)
+            })
+        }
+        page.addView(actions)
+        val channelRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        channelRow.addView(label("●", 26f, 0xFFBDBDBD.toInt()))
+        val channelInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
+        channelInfo.addView(label(video.channel, 14f, white, true))
+        channelInfo.addView(label("قناة YouTube", 11f, muted))
+        channelRow.addView(channelInfo, LinearLayout.LayoutParams(0, -2, 1f))
+        channelRow.addView(label("اشتراك", 13f, Color.BLACK, true).apply {
+            background = rounded(white, 22f)
+            setPadding(dp(15), dp(8), dp(15), dp(8))
+            setOnClickListener { showNotice("الاشتراك", "تسجيل الدخول وإدارة الاشتراكات ستُضاف لاحقاً.") }
+        })
+        page.addView(channelRow)
+        page.addView(label("التعليقات", 16f, white, true).apply {
+            setPadding(dp(14), dp(15), dp(14), dp(6))
+        })
+        page.addView(label("ستظهر التعليقات بعد ربط واجهة YouTube المناسبة.", 12f, muted).apply {
+            setPadding(dp(14), 0, dp(14), dp(20))
+        })
+        contentArea.removeAllViews()
+        contentArea.addView(wrapScroll(page))
+    }
+
+    private fun ensurePlayer(): WebView {
+        val existing = playerWeb
+        if (existing != null) return existing
+        val web = WebView(this).apply {
+            setBackgroundColor(Color.BLACK)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = true
+            settings.loadWithOverviewMode = true
+            settings.useWideViewPort = true
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            webChromeClient = WebChromeClient()
+            webViewClient = object : WebViewClient() {
+                override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+                    if (request?.isForMainFrame == true) {
+                        runOnUiThread {
+                            showNotice("تعذر تشغيل الفيديو", "تحقق من الاتصال. بعض الفيديوهات يمنع أصحابها تشغيلها داخل مشغلات خارج YouTube.")
+                        }
+                    }
+                }
+            }
+        }
+        playerWeb = web
+        return web
+    }
+
+    private fun loadEmbeddedVideo(videoId: String) {
+        val html = """
+            <!doctype html><html><head>
+            <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+            <style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden}
+            #player{position:absolute;inset:0;width:100%;height:100%}</style>
+            </head><body><div id="player"></div>
+            <script>
+            var tag=document.createElement('script');
+            tag.src='https://www.youtube.com/iframe_api';
+            document.head.appendChild(tag);
+            var player;
+            function onYouTubeIframeAPIReady(){
+              player=new YT.Player('player',{
+                width:'100%',height:'100%',videoId:'$videoId',
+                playerVars:{playsinline:1,controls:1,rel:0,iv_load_policy:3,origin:'https://www.youtube.com'},
+                events:{onReady:function(e){e.target.cueVideoById('$videoId');},
+                onError:function(e){document.title='YT_ERROR_'+e.data;}}
+              });
+            }
+            </script></body></html>
+        """.trimIndent()
+        // A YouTube HTTPS base URL supplies the embedded player with a valid web origin.
+        playerWeb?.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "UTF-8", null)
+    }
+
+    private fun movePlayerTo(host: FrameLayout?) {
+        val web = playerWeb ?: return
+        (web.parent as? ViewGroup)?.removeView(web)
+        if (host != null) host.addView(web, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun minimizePlayer() {
+        val video = currentVideo ?: return
+        playerExpanded = false
+        miniTitle.text = video.title
+        contentArea.removeAllViews()
+        when (currentTab) {
+            "Shorts" -> showShorts()
+            "الاشتراكات" -> showNotice("الاشتراكات", "ستظهر قنواتك هنا بعد إضافة تسجيل الدخول الرسمي.")
+            "أنت" -> showNotice("أنت", "المكتبة وسجل المشاهدة سيُضافان بعد ربط الحساب.")
+            else -> showHome()
+        }
+        miniHost.removeAllViews()
+        movePlayerTo(miniHost)
+        miniBar.visibility = View.VISIBLE
+    }
+
+    private fun expandPlayer() {
+        val video = currentVideo ?: return
+        playerExpanded = true
+        openVideo(video)
+    }
+
+    private fun closePlayer() {
+        playerWeb?.stopLoading()
+        playerWeb?.loadUrl("about:blank")
+        (playerWeb?.parent as? ViewGroup)?.removeView(playerWeb)
+        playerWeb?.destroy()
+        playerWeb = null
+        currentVideo = null
+        miniBar.visibility = View.GONE
+        playerExpanded = false
+        showHome()
+    }
+
+    private fun showNotice(title: String, message: String) {
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(22), dp(18), dp(20))
+        }
+        page.addView(label(title, 22f, white, true))
+        page.addView(label(message, 14f, muted).apply {
+            setPadding(0, dp(12), 0, dp(12))
+        })
+        contentArea.removeAllViews()
+        contentArea.addView(wrapScroll(page))
+        if (currentVideo != null && !playerExpanded) miniBar.visibility = View.VISIBLE
+    }
+
+    override fun onBackPressed() {
+        if (playerExpanded && currentVideo != null) {
+            minimizePlayer()
+        } else if (currentTab != "الرئيسية") {
+            selectTab("الرئيسية")
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    override fun onDestroy() {
+        playerWeb?.stopLoading()
+        playerWeb?.destroy()
+        executor.shutdownNow()
+        super.onDestroy()
+    }
 }
