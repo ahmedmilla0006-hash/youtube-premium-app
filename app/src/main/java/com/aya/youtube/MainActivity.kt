@@ -404,6 +404,8 @@ class MainActivity : Activity() {
             connection.connectTimeout = 12000
             connection.readTimeout = 15000
             connection.setRequestProperty("Accept", "application/json")
+                connection.setRequestProperty("Cache-Control", "no-cache, no-store")
+                connection.setRequestProperty("Pragma", "no-cache")
             connection.setRequestProperty("Authorization", "Bearer $accessToken")
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
@@ -593,7 +595,7 @@ class MainActivity : Activity() {
                 // Newest first; use YouTube's page token to keep the vertical feed moving.
                 val encoded = URLEncoder.encode("#shorts", "UTF-8")
                 val page = pageToken?.let { "&pageToken=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
-                val searchUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&order=date&videoDuration=short&maxResults=50&q=$encoded&regionCode=TR$page&key=${BuildConfig.YOUTUBE_API_KEY}"
+                val searchUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&order=date&videoDuration=short&maxResults=10&q=$encoded&regionCode=TR$page&key=${BuildConfig.YOUTUBE_API_KEY}"
                 connection = URL(searchUrl).openConnection() as HttpURLConnection
                 connection.connectTimeout = 10000
                 connection.readTimeout = 12000
