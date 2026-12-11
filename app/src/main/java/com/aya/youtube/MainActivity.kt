@@ -229,14 +229,31 @@ class MainActivity : Activity() {
         startupIcon?.let { navFrame.removeView(it) }
         startupIcon = null
         if (!show || isFinishing) return
-        val icon = ImageView(this).apply { setImageResource(R.mipmap.ic_launcher); scaleType = ImageView.ScaleType.FIT_CENTER; elevation = dp(8).toFloat() }
+        val icon = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            elevation = dp(8).toFloat()
+            pivotX = 0f
+            pivotY = 0f
+            scaleX = 1.8f
+            scaleY = 1.8f
+        }
         startupIcon = icon
         navFrame.addView(icon, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.START))
         navFrame.post {
-            val maxX = (navFrame.width - dp(22)).coerceAtLeast(0).toFloat()
-            startupAnimator = android.animation.ValueAnimator.ofFloat(0f, maxX).apply {
-                duration = 1150L; repeatCount = android.animation.ValueAnimator.INFINITE; repeatMode = android.animation.ValueAnimator.REVERSE
-                addUpdateListener { icon.translationX = it.animatedValue as Float }; start()
+            val maxX = (navFrame.width - dp(40)).coerceAtLeast(0).toFloat()
+            startupAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 1350L
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                repeatMode = android.animation.ValueAnimator.REVERSE
+                addUpdateListener { animator ->
+                    val progress = animator.animatedValue as Float
+                    val scale = 1.8f - (0.8f * progress)
+                    icon.scaleX = scale
+                    icon.scaleY = scale
+                    icon.translationX = maxX * progress
+                }
+                start()
             }
         }
     }
