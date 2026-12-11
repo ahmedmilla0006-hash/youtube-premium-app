@@ -668,6 +668,9 @@ class MainActivity : Activity() {
     private fun showShortAt(index: Int) {
         if (shortsVideos.isEmpty() || index !in shortsVideos.indices) return
         shortsIndex = index
+        if (index >= shortsVideos.lastIndex - 3 && !shortsNextPageToken.isNullOrBlank()) {
+            loadShortsVideos(loadMore = true)
+        }
         val video = shortsVideos[index]
         currentVideo = video
         rememberVideo(video)
