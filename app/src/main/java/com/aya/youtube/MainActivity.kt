@@ -102,6 +102,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.BLACK
         CookieManager.getInstance().setAcceptCookie(true)
         buildAppShell()
+        showStartupProgress(true)
         showHome()
         restoreYoutubeAuthorizationSilently()
     }
@@ -252,8 +253,7 @@ class MainActivity : Activity() {
             val maxX = (navFrame.width - dp(40)).coerceAtLeast(0).toFloat()
             startupAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 2600L
-                repeatCount = android.animation.ValueAnimator.INFINITE
-                repeatMode = android.animation.ValueAnimator.REVERSE
+                repeatCount = 0
                 addUpdateListener { animator ->
                     val progress = animator.animatedValue as Float
                     // Shrink only during the opening part; never grow back.
@@ -263,6 +263,15 @@ class MainActivity : Activity() {
                     icon.scaleY = minOf(icon.scaleY, scale)
                     icon.translationX = maxX * progress
                 }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        if (startupIcon === icon) {
+                            navFrame.removeView(icon)
+                            startupIcon = null
+                            startupAnimator = null
+                        }
+                    }
+                })
                 start()
             }
         }
@@ -318,7 +327,6 @@ class MainActivity : Activity() {
         currentTab = "الرئيسية"
         updateNavigation()
         val page = newFeedPage()
-        showStartupProgress(true)
         addCategoryChips(page)
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
@@ -329,7 +337,6 @@ class MainActivity : Activity() {
             loadSubscribedFeed(token, page)
             return
         }
-        showStartupProgress(false)
         addSectionTitle(page, "مقترحة لك")
         val connect = label("اربط YouTube لاقتراح فيديوهات من اشتراكاتك", 14f, Color.BLACK, true).apply {
             gravity = Gravity.CENTER
@@ -341,7 +348,6 @@ class MainActivity : Activity() {
             setMargins(dp(14), 0, dp(14), dp(10))
         })
         if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
-            showStartupProgress(false)
             addInfoCard(page, "يلزم إعداد مفتاح YouTube Data API لعرض الفيديوهات العامة.")
             return
         }
@@ -423,7 +429,6 @@ class MainActivity : Activity() {
                     if (ticket != requestNumber || isFinishing || currentTab != "الرئيسية") return@runOnUiThread
                     if (youtubeAccessToken != accessToken) return@runOnUiThread
                     page.removeViews(2, (page.childCount - 2).coerceAtLeast(0))
-                    showStartupProgress(false)
                     if (ordered.isEmpty()) {
                         addInfoCard(page, "لم نعثر على فيديوهات حديثة من قنوات اشتراكك.")
                     } else {
