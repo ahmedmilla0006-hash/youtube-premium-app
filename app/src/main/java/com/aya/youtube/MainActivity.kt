@@ -98,6 +98,7 @@ class MainActivity : Activity() {
         CookieManager.getInstance().setAcceptCookie(true)
         buildAppShell()
         showHome()
+        restoreYoutubeAuthorizationSilently()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -553,6 +554,9 @@ class MainActivity : Activity() {
     private var shortsHost: FrameLayout? = null
     private var shortsInfo: TextView? = null
     private var shortsLoadingTicket = 0
+    private var shortsNextPageToken: String? = null
+    private var shortsLoadingMore = false
+    private val shortsLoadedIds = LinkedHashSet<String>()
 
     private fun showShorts() {
         currentTab = "Shorts"
@@ -570,18 +574,26 @@ class MainActivity : Activity() {
             shortsInfo?.text = "يلزم إعداد مفتاح YouTube Data API لعرض Shorts."
             return
         }
-        loadShortsVideos()
+        shortsVideos = emptyList()
+        shortsLoadedIds.clear()
+        shortsNextPageToken = null
+        shortsLoadingMore = false
+        loadShortsVideos(loadMore = false)
     }
 
-    private fun loadShortsVideos() {
-        val ticket = ++shortsLoadingTicket
+    private fun loadShortsVideos(loadMore: Boolean = false) {
+        if (shortsLoadingMore) return
+        if (loadMore && shortsNextPageToken.isNullOrBlank()) return
+        val ticket = if (loadMore) shortsLoadingTicket else ++shortsLoadingTicket
+        shortsLoadingMore = true
+        val pageToken = if (loadMore) shortsNextPageToken else null
         executor.execute {
             var connection: HttpURLConnection? = null
             try {
-                // Use the search response's snippet data directly. A second videos.list
-                // request delayed the first Short without adding anything needed by the UI.
+                // Newest first; use YouTube's page token to keep the vertical feed moving.
                 val encoded = URLEncoder.encode("#shorts", "UTF-8")
-                val searchUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoDuration=short&maxResults=20&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}"
+                val page = pageToken?.let { "&pageToken=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+                val searchUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&order=date&videoDuration=short&maxResults=50&q=$encoded&regionCode=TR$page&key=${BuildConfig.YOUTUBE_API_KEY}"
                 connection = URL(searchUrl).openConnection() as HttpURLConnection
                 connection.connectTimeout = 10000
                 connection.readTimeout = 12000
@@ -601,7 +613,7 @@ class MainActivity : Activity() {
                         val item = items.optJSONObject(i) ?: continue
                         val id = item.optJSONObject("id")?.optString("videoId").orEmpty()
                         val snippet = item.optJSONObject("snippet") ?: continue
-                        if (id.isBlank() || id == "null") continue
+                        if (id.isBlank() || id == "null" || id in shortsLoadedIds) continue
                         val thumbs = snippet.optJSONObject("thumbnails")
                         val thumb = thumbs?.optJSONObject("high")?.optString("url")
                             ?: thumbs?.optJSONObject("medium")?.optString("url")
@@ -617,13 +629,17 @@ class MainActivity : Activity() {
                         ))
                     }
                 }
+                val nextToken = json.optString("nextPageToken").takeIf { it.isNotBlank() && it != "null" }
 
                 runOnUiThread {
                     if (ticket != shortsLoadingTicket || isFinishing || currentTab != "Shorts") return@runOnUiThread
-                    shortsVideos = videos
-                    if (videos.isEmpty()) {
+                    shortsLoadingMore = false
+                    shortsNextPageToken = nextToken
+                    videos.forEach { shortsLoadedIds.add(it.id) }
+                    shortsVideos = if (loadMore) shortsVideos + videos else videos
+                    if (shortsVideos.isEmpty()) {
                         shortsInfo?.text = "لم نعثر على مقاطع Shorts. تحقق من اتصال الإنترنت وحصة API."
-                    } else {
+                    } else if (!loadMore) {
                         shortsIndex = 0
                         showShortAt(0)
                     }
@@ -631,7 +647,8 @@ class MainActivity : Activity() {
             } catch (_: Exception) {
                 runOnUiThread {
                     if (ticket == shortsLoadingTicket && !isFinishing && currentTab == "Shorts") {
-                        shortsInfo?.text = "تعذر تحميل Shorts. تحقق من الإنترنت ومفتاح YouTube API."
+                        shortsLoadingMore = false
+                        if (shortsVideos.isEmpty()) shortsInfo?.text = "تعذر تحميل Shorts. تحقق من الإنترنت ومفتاح YouTube API."
                     }
                 }
             } finally {
@@ -716,8 +733,13 @@ class MainActivity : Activity() {
                 android.view.MotionEvent.ACTION_UP -> {
                     val delta = downY - event.y
                     if (kotlin.math.abs(delta) > dp(75)) {
-                        if (delta > 0 && shortsIndex < shortsVideos.lastIndex) showShortAt(shortsIndex + 1)
-                        else if (delta < 0 && shortsIndex > 0) showShortAt(shortsIndex - 1)
+                        if (delta > 0 && shortsIndex < shortsVideos.lastIndex) {
+                            showShortAt(shortsIndex + 1)
+                        } else if (delta > 0 && shortsIndex == shortsVideos.lastIndex) {
+                            loadShortsVideos(loadMore = true)
+                        } else if (delta < 0 && shortsIndex > 0) {
+                            showShortAt(shortsIndex - 1)
+                        }
                     }
                 }
             }
@@ -1416,6 +1438,24 @@ class MainActivity : Activity() {
         contentArea.addView(wrapScroll(page))
         if (currentVideo != null && !playerExpanded) miniBar.visibility = View.VISIBLE
         youtubeAccessToken?.let { loadYoutubeSubscriptions(it) }
+    }
+
+    // Reuse an already-granted YouTube permission on app launch without showing consent UI.
+    private fun restoreYoutubeAuthorizationSilently() {
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(youtubeReadonlyScope, youtubeWriteScope))
+            .build()
+        authorizationClient.authorize(request)
+            .addOnSuccessListener { result ->
+                if (!result.hasResolution()) {
+                    val token = result.accessToken
+                    if (!token.isNullOrBlank()) {
+                        youtubeAccessToken = token
+                        if (currentTab == "الرئيسية") showHome()
+                    }
+                }
+                // If Google requires a new consent screen, wait for the user to tap Connect.
+            }
     }
 
     private fun requestYoutubeAuthorization() {
