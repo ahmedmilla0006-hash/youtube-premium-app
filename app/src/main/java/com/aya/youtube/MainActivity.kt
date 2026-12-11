@@ -644,7 +644,8 @@ class MainActivity : Activity() {
         suggestionTicket++
         val ticket = suggestionTicket
         searchHandler.removeCallbacksAndMessages(null)
-        if (query.length < 2 || !searchBox.hasFocus()) {
+        if (query.length < 2 || !searchBox.hasFocus() || !isSearchMode) {
+            suggestionsPanel.removeAllViews()
             suggestionsPanel.visibility = View.GONE
             return
         }
@@ -652,25 +653,32 @@ class MainActivity : Activity() {
             executor.execute {
                 try {
                     val encoded = URLEncoder.encode(query, "UTF-8")
-                    val url = URL("https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&ds=yt&hl=ar&gl=TR&q=$encoded")
+                    // Firefox-style endpoint returns plain JSON (not JSONP),
+                    // and explicitly request UTF-8 so Arabic suggestions are
+                    // never decoded using a server/default legacy charset.
+                    val url = URL("https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=ar&gl=TR&q=$encoded")
                     val connection = url.openConnection() as HttpURLConnection
                     connection.connectTimeout = 7000
                     connection.readTimeout = 7000
-                    val rawResponse = connection.inputStream.bufferedReader().use { it.readText() }
+                    connection.setRequestProperty("Accept", "application/json")
+                    connection.setRequestProperty("Accept-Charset", "UTF-8")
+                    connection.setRequestProperty("Accept-Language", "ar,en;q=0.8")
+                    connection.setRequestProperty("User-Agent", "Mozilla/5.0")
+                    val rawResponse = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                     connection.disconnect()
-                    val start = rawResponse.indexOf('[')
-                    val end = rawResponse.lastIndexOf(']')
+
                     val suggestions = ArrayList<String>()
-                    if (start >= 0 && end > start) {
-                        val array = org.json.JSONArray(rawResponse.substring(start, end + 1))
-                        val entries = array.optJSONArray(1)
-                        if (entries != null) for (i in 0 until entries.length()) {
-                            val value = entries.optJSONArray(i)?.optString(0).orEmpty()
-                            if (value.isNotBlank()) suggestions.add(value)
+                    val response = org.json.JSONArray(rawResponse)
+                    val entries = response.optJSONArray(1)
+                    if (entries != null) {
+                        for (i in 0 until entries.length()) {
+                            val value = entries.optString(i).trim()
+                            if (value.isNotBlank() && value !in suggestions) suggestions.add(value)
                         }
                     }
                     runOnUiThread {
-                        if (ticket != suggestionTicket || !searchBox.hasFocus() || searchBox.text.toString().trim() != query) return@runOnUiThread
+                        if (ticket != suggestionTicket || !isSearchMode ||
+                            !searchBox.hasFocus() || searchBox.text.toString().trim() != query) return@runOnUiThread
                         suggestionsPanel.removeAllViews()
                         suggestions.take(7).forEachIndexed { index, suggestion ->
                             val row = LinearLayout(this).apply {
@@ -692,6 +700,7 @@ class MainActivity : Activity() {
                             row.addView(label(suggestion, 14f, white).apply {
                                 maxLines = 1
                                 ellipsize = android.text.TextUtils.TruncateAt.END
+                                textDirection = View.TEXT_DIRECTION_FIRST_STRONG
                             }, LinearLayout.LayoutParams(0, -2, 1f))
                             row.addView(label("↖", 17f, muted).apply { gravity = Gravity.CENTER })
                             suggestionsPanel.addView(row)
@@ -706,7 +715,12 @@ class MainActivity : Activity() {
                         suggestionsPanel.visibility = if (suggestions.isEmpty()) View.GONE else View.VISIBLE
                     }
                 } catch (_: Exception) {
-                    runOnUiThread { if (ticket == suggestionTicket) suggestionsPanel.visibility = View.GONE }
+                    runOnUiThread {
+                        if (ticket == suggestionTicket) {
+                            suggestionsPanel.removeAllViews()
+                            suggestionsPanel.visibility = View.GONE
+                        }
+                    }
                 }
             }
         }, 300L)
