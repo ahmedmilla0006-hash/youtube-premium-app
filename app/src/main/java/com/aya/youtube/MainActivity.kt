@@ -1168,6 +1168,81 @@ class MainActivity : Activity() {
     }
 
 
+
+    private fun unsubscribe(subscriptionId: String) {
+        if (subscriptionId.isBlank()) return
+        executor.execute {
+            try {
+                val (code, json) = youtubeApiCall("subscriptions?id=${URLEncoder.encode(subscriptionId, "UTF-8")}", "DELETE")
+                runOnUiThread {
+                    showNotice(if (code in 200..299) "تم إلغاء الاشتراك" else "تعذر إلغاء الاشتراك",
+                        if (code in 200..299) "تم تحديث اشتراكات حسابك." else json.optJSONObject("error")?.optString("message") ?: "HTTP $code")
+                    if (code in 200..299) showSubscriptionsPage()
+                }
+            } catch (e: Exception) { runOnUiThread { showNotice("الاشتراكات", e.message ?: "تعذر الاتصال") } }
+        }
+    }
+
+    private fun openPlaylist(playlistId: String, title: String) {
+        val page = newFeedPage()
+        addSectionTitle(page, title)
+        contentArea.removeAllViews()
+        contentArea.addView(wrapScroll(page))
+        executor.execute {
+            try {
+                val (code, json) = youtubeApiCall("playlistItems?part=snippet,contentDetails&playlistId=${URLEncoder.encode(playlistId, "UTF-8")}&maxResults=50")
+                val videos = mutableListOf<VideoItem>()
+                val items = json.optJSONArray("items")
+                if (code in 200..299 && items != null) for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    val sn = item.optJSONObject("snippet") ?: continue
+                    val resource = sn.optJSONObject("resourceId")
+                    val id = resource?.optString("videoId").orEmpty()
+                    if (id.isBlank()) continue
+                    val thumbs = sn.optJSONObject("thumbnails")
+                    val thumb = thumbs?.optJSONObject("high")?.optString("url")
+                        ?: thumbs?.optJSONObject("medium")?.optString("url").orEmpty()
+                    videos.add(VideoItem(id, sn.optString("title"), sn.optString("channelTitle"),
+                        "", "", thumb, sn.optString("videoOwnerChannelId")))
+                }
+                runOnUiThread {
+                    if (code !in 200..299) addInfoCard(page, json.optJSONObject("error")?.optString("message") ?: "تعذر تحميل القائمة.")
+                    else if (videos.isEmpty()) addInfoCard(page, "هذه القائمة لا تحتوي فيديوهات ظاهرة.")
+                    else videos.forEach { addVideoCard(page, it) }
+                }
+            } catch (e: Exception) { runOnUiThread { addInfoCard(page, e.message ?: "تعذر تحميل القائمة.") } }
+        }
+    }
+
+    private fun loadMyPlaylists(target: LinearLayout) {
+        if (youtubeAccessToken.isNullOrBlank()) {
+            target.addView(label("اربط حساب YouTube لعرض قوائم التشغيل.", 12f, muted))
+            return
+        }
+        executor.execute {
+            try {
+                val (code, json) = youtubeApiCall("playlists?part=snippet,contentDetails&mine=true&maxResults=50")
+                val rows = mutableListOf<Pair<String, String>>()
+                val items = json.optJSONArray("items")
+                if (code in 200..299 && items != null) for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    rows.add(item.optString("id") to item.optJSONObject("snippet")?.optString("title").orEmpty())
+                }
+                runOnUiThread {
+                    if (target.parent == null) return@runOnUiThread
+                    if (code !in 200..299) target.addView(label("تعذر جلب قوائم YouTube.", 12f, muted))
+                    else if (rows.isEmpty()) target.addView(label("لا توجد قوائم تشغيل في حسابك.", 12f, muted))
+                    rows.forEach { (id, title) ->
+                        target.addView(label("▤  $title", 14f, white).apply {
+                            setPadding(dp(10), dp(10), dp(10), dp(10))
+                            setOnClickListener { openPlaylist(id, title) }
+                        })
+                    }
+                }
+            } catch (_: Exception) { runOnUiThread { if (target.parent != null) target.addView(label("تعذر تحميل قوائم التشغيل.", 12f, muted)) } }
+        }
+    }
+
     private fun openChannel(channelId: String, channelName: String) {
         if (channelId.isBlank()) { showNotice("القناة", "معرّف القناة غير متاح."); return }
         val page = newFeedPage()
@@ -1320,7 +1395,13 @@ class MainActivity : Activity() {
                             setPadding(dp(12), dp(12), dp(12), dp(12))
                             background = rounded(panel, 12f)
                         }
-                        row.addView(label(title, 15f, white, true))
+                        row.addView(label(title, 15f, white, true).apply {
+                            setOnClickListener { openChannel(channelId, title) }
+                        })
+                        row.addView(label("إلغاء الاشتراك", 12f, 0xFFFF7777.toInt()).apply {
+                            setPadding(0, dp(8), 0, 0)
+                            setOnClickListener { unsubscribe(item.optString("id")) }
+                        })
                         if (channelId.isNotBlank() && channelId != "null") {
                             row.addView(label(channelId, 11f, muted).apply {
                                 setPadding(0, dp(4), 0, 0)
@@ -1437,6 +1518,10 @@ class MainActivity : Activity() {
         }
         addSection("المشاهدة لاحقاً", "watch_later")
         addSection("سجل المشاهدة", "history")
+        page.addView(label("قوائم YouTube", 17f, white, true).apply { setPadding(0, dp(18), 0, dp(8)) })
+        val youtubePlaylists = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        page.addView(youtubePlaylists)
+        loadMyPlaylists(youtubePlaylists)
         page.addView(label("مسح سجل المشاهدة", 13f, 0xFFFF7777.toInt(), true).apply {
             setPadding(0, dp(18), 0, dp(10))
             setOnClickListener {
