@@ -463,20 +463,77 @@ class MainActivity : Activity() {
         val q = query.trim()
         if (q.isEmpty()) return
         rememberSearch(q)
+        AlertDialog.Builder(this)
+            .setTitle("نوع نتائج البحث")
+            .setItems(arrayOf("فيديوهات", "قنوات", "قوائم تشغيل")) { _, which ->
+                searchYoutubeResources(q, listOf("video", "channel", "playlist")[which])
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun searchYoutubeResources(query: String, type: String) {
         if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
             showNotice("البحث", "مفتاح YouTube Data API غير مضاف إلى إعدادات البناء.")
             return
         }
         val page = newFeedPage()
-        addSectionTitle(page, "نتائج البحث")
+        val title = when (type) { "channel" -> "القنوات"; "playlist" -> "قوائم التشغيل"; else -> "الفيديوهات" }
+        addSectionTitle(page, "نتائج $title: $query")
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
         miniBar.visibility = if (currentVideo != null) View.VISIBLE else View.GONE
-        val encoded = URLEncoder.encode(q, "UTF-8")
-        loadVideoList(
-            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=25&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}",
-            page
-        )
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val endpoint = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=$type&maxResults=25&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}"
+        val ticket = ++requestNumber
+        executor.execute {
+            try {
+                val connection = URL(endpoint).openConnection() as HttpURLConnection
+                connection.connectTimeout = 15000
+                connection.readTimeout = 15000
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: "{}")
+                connection.disconnect()
+                if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                val items = json.optJSONArray("items")
+                val results = ArrayList<Pair<String, String>>()
+                if (items != null) for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    val snippet = item.optJSONObject("snippet") ?: continue
+                    val id = item.optJSONObject("id") ?: continue
+                    val resourceId = when (type) {
+                        "channel" -> id.optString("channelId")
+                        "playlist" -> id.optString("playlistId")
+                        else -> id.optString("videoId")
+                    }
+                    if (resourceId.isNotBlank() && resourceId != "null") {
+                        results.add(resourceId to snippet.optString("title", "YouTube"))
+                    }
+                }
+                runOnUiThread {
+                    if (ticket != requestNumber || isFinishing) return@runOnUiThread
+                    if (results.isEmpty()) addInfoCard(page, "لا توجد نتائج مطابقة.")
+                    else results.forEach { (id, name) ->
+                        page.addView(label("▶  $name", 14f, white, true).apply {
+                            setPadding(dp(13), dp(13), dp(13), dp(13))
+                            background = rounded(panel, 12f)
+                            setOnClickListener {
+                                when (type) {
+                                    "channel" -> openChannel(id, name)
+                                    "playlist" -> openPlaylist(id, name)
+                                    else -> openVideo(VideoItem(id, name, "YouTube", "", "", ""))
+                                }
+                            }
+                        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (ticket == requestNumber && !isFinishing) addInfoCard(page, "تعذر البحث الآن. تحقق من الاتصال وحصة YouTube API.")
+                }
+            }
+        }
     }
 
     private var shortsVideos: List<VideoItem> = emptyList()
