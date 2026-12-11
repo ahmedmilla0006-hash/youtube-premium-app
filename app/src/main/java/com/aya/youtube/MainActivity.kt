@@ -104,6 +104,8 @@ class MainActivity : Activity() {
     private var currentTab = "الرئيسية"
     private var playerExpanded = false
     private var requestNumber = 0
+    private var homeFeedTicket = 0
+    private var subscriptionFeedTicket = 0
     private var playerZoom = 1f
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -437,7 +439,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadSubscribedFeed(accessToken: String, page: LinearLayout) {
-        val ticket = ++requestNumber
+        val ticket = ++subscriptionFeedTicket
         executor.execute {
             try {
                 val channelIds = LinkedHashSet<String>()
@@ -505,7 +507,7 @@ class MainActivity : Activity() {
                     videos.distinctBy { it.id }.sortedByDescending { it.age }.take(30)
                 }
                 runOnUiThread {
-                    if (ticket != requestNumber || isFinishing || currentTab != "الرئيسية") return@runOnUiThread
+                    if (ticket != subscriptionFeedTicket || isFinishing || currentTab != "الرئيسية") return@runOnUiThread
                     if (youtubeAccessToken != accessToken) return@runOnUiThread
                     if (page.childCount > 1) page.removeViews(1, page.childCount - 1)
                     if (ordered.isEmpty()) {
@@ -517,7 +519,7 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    if (ticket == requestNumber && !isFinishing && currentTab == "الرئيسية") {
+                    if (ticket == subscriptionFeedTicket && !isFinishing && currentTab == "الرئيسية") {
                         if (e.message.orEmpty().contains("HTTP 401")) youtubeAccessToken = null
                         if (page.childCount > 1) page.removeViews(1, page.childCount - 1)
                         addInfoCard(page, "تعذر تحميل مقترحات الاشتراكات. يمكنك إعادة ربط حساب YouTube من صفحة الاشتراكات.")
@@ -982,7 +984,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadVideoList(endpoint: String, page: LinearLayout) {
-        val ticket = ++requestNumber
+        val ticket = ++homeFeedTicket
         executor.execute {
             var connection: HttpURLConnection? = null
             try {
@@ -1023,7 +1025,7 @@ class MainActivity : Activity() {
                     }
                 }
                 runOnUiThread {
-                    if (ticket != requestNumber || isFinishing) return@runOnUiThread
+                    if (ticket != homeFeedTicket || isFinishing) return@runOnUiThread
                     if (videos.isEmpty()) {
                         addInfoCard(page, "لم نعثر على نتائج. تحقق من اتصال الإنترنت وحصة YouTube API.")
                     } else {
@@ -1032,7 +1034,7 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    if (ticket == requestNumber && !isFinishing) {
+                    if (ticket == homeFeedTicket && !isFinishing) {
                         addInfoCard(page, "تعذر تحميل الفيديوهات. تحقق من الإنترنت ومفتاح API.")
                     }
                 }
