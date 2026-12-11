@@ -49,7 +49,8 @@ private data class VideoItem(
     val channel: String,
     val views: String,
     val age: String,
-    val thumbnail: String
+    val thumbnail: String,
+    val channelId: String = ""
 )
 
 class MainActivity : Activity() {
@@ -64,6 +65,8 @@ class MainActivity : Activity() {
     private val mainExecutor = java.util.concurrent.Executor { command -> runOnUiThread(command) }
     private val webClientId = "613363252350-7omn91ocjhsb0gtrpli9972as6trnpc4.apps.googleusercontent.com"
     private val youtubeReadonlyScope = Scope("https://www.googleapis.com/auth/youtube.readonly")
+    // Explicit user-granted scope for ratings, comments, subscriptions and playlist management.
+    private val youtubeWriteScope = Scope("https://www.googleapis.com/auth/youtube.force-ssl")
     private val authorizationClient by lazy { Identity.getAuthorizationClient(this) }
     private var youtubeAccessToken: String? = null
     private var subscriptionsStatus: TextView? = null
@@ -683,7 +686,8 @@ class MainActivity : Activity() {
                                 snippet.optString("channelTitle", "YouTube"),
                                 stats?.optString("viewCount").orEmpty(),
                                 snippet.optString("publishedAt").take(10),
-                                thumb
+                                thumb,
+                                snippet.optString("channelId")
                             )
                         )
                     }
@@ -1003,7 +1007,7 @@ class MainActivity : Activity() {
     private fun requestYoutubeAuthorization() {
         subscriptionsStatus?.text = "بانتظار موافقتك على صلاحية قراءة اشتراكات YouTube…"
         val request = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(youtubeReadonlyScope))
+            .setRequestedScopes(listOf(youtubeReadonlyScope, youtubeWriteScope))
             .build()
         authorizationClient.authorize(request)
             .addOnSuccessListener { result ->
@@ -1151,13 +1155,14 @@ class MainActivity : Activity() {
     private fun videoJson(video: VideoItem) = JSONObject().apply {
         put("id", video.id); put("title", video.title); put("channel", video.channel)
         put("views", video.views); put("age", video.age); put("thumbnail", video.thumbnail)
+        put("channelId", video.channelId)
     }
 
     private fun parseVideo(obj: JSONObject): VideoItem? {
         val id = obj.optString("id")
         if (id.isBlank()) return null
         return VideoItem(id, obj.optString("title"), obj.optString("channel"),
-            obj.optString("views"), obj.optString("age"), obj.optString("thumbnail"))
+            obj.optString("views"), obj.optString("age"), obj.optString("thumbnail"), obj.optString("channelId"))
     }
 
     private fun readVideoList(key: String): MutableList<VideoItem> {
