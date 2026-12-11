@@ -171,9 +171,10 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setBackgroundColor(Color.BLACK)
-            setPadding(dp(3), dp(5), dp(3), dp(4))
+            // Keep the app navigation comfortably above Android's system navigation controls.
+            setPadding(dp(3), dp(4), dp(3), dp(13))
         }
-        root.addView(nav, LinearLayout.LayoutParams(-1, dp(61)))
+        root.addView(nav, LinearLayout.LayoutParams(-1, dp(72)))
         setContentView(root)
         updateNavigation()
     }
