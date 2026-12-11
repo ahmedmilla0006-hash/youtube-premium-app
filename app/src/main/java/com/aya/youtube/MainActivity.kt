@@ -1084,6 +1084,9 @@ class MainActivity : Activity() {
     }
 
     private fun loadEmbeddedVideo(videoId: String) {
+        val autoplayEnabled = getSharedPreferences("ypremium_settings", MODE_PRIVATE).getBoolean("autoplay", true)
+        val autoplayFlag = if (autoplayEnabled) 1 else 0
+        val readyAction = if (autoplayEnabled) "e.target.playVideo();" else ""
         val html = """
             <!doctype html><html><head>
             <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
@@ -1099,8 +1102,8 @@ class MainActivity : Activity() {
             function onYouTubeIframeAPIReady(){
               player=new YT.Player('player',{
                 width:'100%',height:'100%',videoId:'$videoId',
-                playerVars:{playsinline:1,controls:1,rel:0,iv_load_policy:3,autoplay:1,origin:'https://ahmedmilla0006-hash.github.io'},
-                events:{onReady:function(e){e.target.playVideo();},
+                playerVars:{playsinline:1,controls:1,rel:0,iv_load_policy:3,autoplay:$autoplayFlag,origin:'https://ahmedmilla0006-hash.github.io'},
+                events:{onReady:function(e){$readyAction},
                 onError:function(e){document.title='YT_ERROR_'+e.data;}}
               });
             }
