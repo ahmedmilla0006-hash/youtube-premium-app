@@ -3,14 +3,14 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
-    namespace = "com.aya.youtube"
+    namespace = "com.ypremium.app"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.aya.youtube"
+        applicationId = "com.ypremium.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.3"
+        versionCode = 6
+        versionName = "1.4"
     }
     buildFeatures { buildConfig = true }
     defaultConfig {
