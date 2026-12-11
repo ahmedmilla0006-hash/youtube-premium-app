@@ -315,19 +315,189 @@ class MainActivity : Activity() {
         )
     }
 
+    private var shortsVideos: List<VideoItem> = emptyList()
+    private var shortsIndex = 0
+    private var shortsHost: FrameLayout? = null
+    private var shortsInfo: TextView? = null
+    private var shortsLoadingTicket = 0
+
     private fun showShorts() {
-        val page = newFeedPage()
-        addSectionTitle(page, "Shorts")
-        addInfoCard(page, "مقاطع Shorts ستظهر هنا. نبدأ الآن بعرض نتائج المقاطع القصيرة المتاحة عبر البحث.")
-        contentArea.removeAllViews()
-        contentArea.addView(wrapScroll(page))
-        if (BuildConfig.YOUTUBE_API_KEY.isNotBlank()) {
-            val encoded = URLEncoder.encode("#shorts", "UTF-8")
-            loadVideoList(
-                "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=20&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}",
-                page
-            )
+        currentTab = "Shorts"
+        playerExpanded = true
+        miniBar.visibility = View.GONE
+        val host = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        shortsHost = host
+        shortsInfo = label("جارٍ تحميل مقاطع Shorts…", 15f, white, true).apply {
+            gravity = Gravity.CENTER
         }
+        host.addView(shortsInfo, FrameLayout.LayoutParams(-1, -1))
+        contentArea.removeAllViews()
+        contentArea.addView(host, FrameLayout.LayoutParams(-1, -1))
+        if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
+            shortsInfo?.text = "يلزم إعداد مفتاح YouTube Data API لعرض Shorts."
+            return
+        }
+        loadShortsVideos()
+    }
+
+    private fun loadShortsVideos() {
+        val ticket = ++shortsLoadingTicket
+        executor.execute {
+            var connection: HttpURLConnection? = null
+            try {
+                val encoded = URLEncoder.encode("#shorts", "UTF-8")
+                val searchUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoDuration=short&maxResults=50&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}"
+                connection = URL(searchUrl).openConnection() as HttpURLConnection
+                connection.connectTimeout = 15000
+                connection.readTimeout = 15000
+                val searchCode = connection.responseCode
+                val searchStream = if (searchCode in 200..299) connection.inputStream else connection.errorStream
+                val searchJson = JSONObject(searchStream?.bufferedReader()?.use { it.readText() } ?: "")
+                connection.disconnect()
+                connection = null
+
+                val searchItems = searchJson.optJSONArray("items")
+                val ids = ArrayList<String>()
+                if (searchItems != null) {
+                    for (i in 0 until searchItems.length()) {
+                        val id = searchItems.optJSONObject(i)?.optJSONObject("id")?.optString("videoId").orEmpty()
+                        if (id.isNotBlank() && id != "null") ids.add(id)
+                    }
+                }
+                if (ids.isEmpty()) throw IllegalStateException("No Shorts search results")
+
+                val detailsUrl = "https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics,contentDetails&id=${ids.joinToString(",")}&key=${BuildConfig.YOUTUBE_API_KEY}"
+                connection = URL(detailsUrl).openConnection() as HttpURLConnection
+                connection.connectTimeout = 15000
+                connection.readTimeout = 15000
+                val detailsCode = connection.responseCode
+                val detailsStream = if (detailsCode in 200..299) connection.inputStream else connection.errorStream
+                val detailsJson = JSONObject(detailsStream?.bufferedReader()?.use { it.readText() } ?: "")
+                val items = detailsJson.optJSONArray("items")
+                val videos = ArrayList<VideoItem>()
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        val item = items.optJSONObject(i) ?: continue
+                        val snippet = item.optJSONObject("snippet") ?: continue
+                        val seconds = durationSeconds(item.optJSONObject("contentDetails")?.optString("duration").orEmpty())
+                        // YouTube Data API labels short videos as <= 60 seconds; Shorts may also be longer.
+                        if (seconds <= 0 || seconds > 180) continue
+                        val thumbs = snippet.optJSONObject("thumbnails")
+                        val thumb = thumbs?.optJSONObject("maxres")?.optString("url")
+                            ?: thumbs?.optJSONObject("high")?.optString("url")
+                            ?: thumbs?.optJSONObject("medium")?.optString("url")
+                            ?: thumbs?.optJSONObject("default")?.optString("url").orEmpty()
+                        videos.add(VideoItem(
+                            item.optString("id"),
+                            snippet.optString("title", "Short"),
+                            snippet.optString("channelTitle", "YouTube"),
+                            item.optJSONObject("statistics")?.optString("viewCount").orEmpty(),
+                            snippet.optString("publishedAt").take(10),
+                            thumb
+                        ))
+                    }
+                }
+                runOnUiThread {
+                    if (ticket != shortsLoadingTicket || isFinishing || currentTab != "Shorts") return@runOnUiThread
+                    shortsVideos = videos
+                    if (videos.isEmpty()) {
+                        shortsInfo?.text = "لم نعثر على مقاطع Shorts. تحقق من اتصال الإنترنت وحصة API."
+                    } else {
+                        shortsIndex = 0
+                        showShortAt(0)
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    if (ticket == shortsLoadingTicket && !isFinishing && currentTab == "Shorts") {
+                        shortsInfo?.text = "تعذر تحميل Shorts. تحقق من الإنترنت ومفتاح YouTube API."
+                    }
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }
+    }
+
+    private fun durationSeconds(value: String): Int {
+        val match = Regex("PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?").matchEntire(value) ?: return 0
+        val hours = match.groupValues[1].toIntOrNull() ?: 0
+        val minutes = match.groupValues[2].toIntOrNull() ?: 0
+        val seconds = match.groupValues[3].toIntOrNull() ?: 0
+        return hours * 3600 + minutes * 60 + seconds
+    }
+
+    private fun showShortAt(index: Int) {
+        if (shortsVideos.isEmpty() || index !in shortsVideos.indices) return
+        shortsIndex = index
+        val video = shortsVideos[index]
+        currentVideo = video
+        playerExpanded = true
+        miniBar.visibility = View.GONE
+        val host = shortsHost ?: return
+        host.removeAllViews()
+        val web = ensurePlayer()
+        movePlayerTo(null)
+        host.addView(web, FrameLayout.LayoutParams(-1, -1))
+
+        val topShade = label("‹  Shorts", 18f, white, true).apply {
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setShadowLayer(5f, 1f, 1f, Color.BLACK)
+            setOnClickListener { selectTab("الرئيسية") }
+        }
+        host.addView(topShade, FrameLayout.LayoutParams(-1, dp(58), Gravity.TOP))
+
+        val details = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(8), dp(86), dp(20))
+            setBackgroundColor(0x33000000)
+        }
+        details.addView(label(video.title, 15f, white, true).apply { maxLines = 3 })
+        details.addView(label("@${video.channel}", 13f, white).apply {
+            setPadding(0, dp(7), 0, 0)
+        })
+        host.addView(details, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(5), dp(8), dp(5), dp(18))
+        }
+        listOf("♡", "تعليق", "↗", "⋮").forEach { symbol ->
+            actions.addView(label(symbol, 23f, white, true).apply {
+                gravity = Gravity.CENTER
+                setShadowLayer(5f, 1f, 1f, Color.BLACK)
+                setPadding(dp(8), dp(12), dp(8), dp(12))
+                setOnClickListener {
+                    if (symbol == "↗") {
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, "https://www.youtube.com/shorts/${video.id}")
+                        }
+                        startActivity(android.content.Intent.createChooser(send, "مشاركة المقطع"))
+                    } else {
+                        showNotice("Shorts", "تسجيل الدخول مطلوب لتفعيل الإعجاب والتعليقات والحفظ.")
+                    }
+                }
+            })
+        }
+        host.addView(actions, FrameLayout.LayoutParams(dp(68), -2, Gravity.END or Gravity.BOTTOM))
+
+        var downY = 0f
+        web.setOnTouchListener { _, event ->
+            when (event.action) {
+                android.view.MotionEvent.ACTION_DOWN -> downY = event.y
+                android.view.MotionEvent.ACTION_UP -> {
+                    val delta = downY - event.y
+                    if (kotlin.math.abs(delta) > dp(75)) {
+                        if (delta > 0 && shortsIndex < shortsVideos.lastIndex) showShortAt(shortsIndex + 1)
+                        else if (delta < 0 && shortsIndex > 0) showShortAt(shortsIndex - 1)
+                    }
+                }
+            }
+            false
+        }
+        loadEmbeddedVideo(video.id)
     }
 
     private fun loadVideoList(endpoint: String, page: LinearLayout) {
