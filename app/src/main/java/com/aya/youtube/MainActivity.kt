@@ -39,7 +39,7 @@ class MainActivity : Activity() {
         val query = EditText(this).apply {
             hint = "اكتب ما تريد البحث عنه"
             textSize = 17f
-            singleLine = true
+            setSingleLine(true)
         }
         val search = Button(this).apply {
             text = "بحث في YouTube"
