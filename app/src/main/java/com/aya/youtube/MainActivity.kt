@@ -47,7 +47,7 @@ class MainActivity : Activity() {
         val searchRow = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(12,4,12,10); gravity=Gravity.CENTER_VERTICAL }
         search = EditText(this).apply {
             hint="بحث في YouTube"; setSingleLine(true); textSize=15f; setTextColor(white); setHintTextColor(0xFFAAAAAA.toInt())
-            setPadding(16,0,16,0); background=rounded(0xFF272727.toInt(),28)
+            setPadding(16,0,16,0); background=rounded(0xFF272727.toInt(),28f)
         }
         searchRow.addView(search,LinearLayout.LayoutParams(0,48,1f))
         searchRow.addView(TextView(this).apply {
