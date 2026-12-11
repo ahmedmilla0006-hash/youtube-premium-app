@@ -34,8 +34,12 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: gradle assembleDebug -PYOUTUBE_API_KEY="$YOUTUBE_API_KEY"
+      - name: Name APK with app version and build number
+        run: |
+          VERSION="1.4.${GITHUB_RUN_NUMBER}"
+          cp app/build/outputs/apk/debug/app-debug.apk "Y-Premium-v${VERSION}-build${GITHUB_RUN_NUMBER}.apk"
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: youtube-app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Y-Premium-v1.4-${{ github.run_number }}
+          path: Y-Premium-v1.4.${{ github.run_number }}-build${{ github.run_number }}.apk
