@@ -80,8 +80,11 @@ class MainActivity : Activity() {
     private val youtubeAuthorizationRequestCode = 7401
 
     private lateinit var root: LinearLayout
+    private lateinit var topBar: LinearLayout
+    private lateinit var searchRow: LinearLayout
     private lateinit var contentArea: FrameLayout
     private lateinit var suggestionsPanel: LinearLayout
+    private var isSearchMode = false
     private val searchHandler = Handler(Looper.getMainLooper())
     private var suggestionTicket = 0
     private lateinit var miniBar: LinearLayout
@@ -137,29 +140,38 @@ class MainActivity : Activity() {
             setBackgroundColor(bg)
         }
 
-        val top = LinearLayout(this).apply {
+        topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(9), dp(14), dp(7))
+            setPadding(dp(14), dp(8), dp(14), dp(6))
         }
         val brand = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        brand.addView(label("▶", 22f, red, true))
-        brand.addView(label("YouTube", 21f, white, true).apply {
-            setPadding(dp(4), 0, 0, 0)
+        brand.addView(TextView(this).apply {
+            text = "▶"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(red, 6f)
+            layoutParams = LinearLayout.LayoutParams(dp(27), dp(20))
         })
-        top.addView(brand, LinearLayout.LayoutParams(0, dp(42), 1f))
-        top.addView(topAction("▣") { selectTab("الاشتراكات") })
-        top.addView(topAction("⌕") { searchBox.requestFocus() })
-        top.addView(topAction("●") { selectTab("أنت") })
-        root.addView(top)
+        brand.addView(label("YouTube", 21f, white, true).apply {
+            setPadding(dp(5), 0, 0, 0)
+        })
+        topBar.addView(brand, LinearLayout.LayoutParams(0, dp(44), 1f))
+        topBar.addView(topAction("▣") { showNotice("البث إلى التلفزيون", "اختر جهازاً متوافقاً لعرض الفيديو عليه.") })
+        topBar.addView(topAction("♧") { showNotice("الإشعارات", "ستظهر إشعارات قنواتك عند ربط حساب YouTube.") })
+        topBar.addView(topAction("⌕") { showSearchMode() })
+        topBar.addView(topAction("●") { selectTab("أنت") })
+        root.addView(topBar)
 
-        val searchRow = LinearLayout(this).apply {
+        searchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(2), dp(12), dp(9))
+            setPadding(dp(8), dp(2), dp(8), dp(8))
+            visibility = View.GONE
         }
         searchBox = EditText(this).apply {
             hint = "بحث"
@@ -168,8 +180,9 @@ class MainActivity : Activity() {
             setHintTextColor(muted)
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setPadding(dp(17), 0, dp(17), 0)
-            background = rounded(chip, 30f)
+            setPadding(dp(16), 0, dp(16), 0)
+            background = rounded(chip, 28f)
+            selectAllOnFocus = false
             setOnEditorActionListener { _, action, event ->
                 if (action == EditorInfo.IME_ACTION_SEARCH ||
                     (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
@@ -178,22 +191,26 @@ class MainActivity : Activity() {
                 } else false
             }
         }
-        searchRow.addView(searchBox, LinearLayout.LayoutParams(0, dp(43), 1f))
-        val searchButton = label("⌕", 27f, white, true).apply {
+        searchRow.addView(searchBox, LinearLayout.LayoutParams(0, dp(45), 1f))
+        searchRow.addView(label("⌕", 25f, white, true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(14), 0, dp(8), 0)
+            setPadding(dp(12), 0, dp(12), 0)
             setOnClickListener { searchVideos(searchBox.text.toString()) }
-        }
-        searchRow.addView(searchButton, LinearLayout.LayoutParams(dp(48), dp(45)))
+        }, LinearLayout.LayoutParams(dp(48), dp(45)))
+        searchRow.addView(label("×", 25f, white).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), 0, dp(8), 0)
+            setOnClickListener { exitSearchMode(); showHome() }
+        }, LinearLayout.LayoutParams(dp(42), dp(45)))
         root.addView(searchRow)
 
         suggestionsPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(panel)
+            background = rounded(panel, 12f)
             visibility = View.GONE
-            elevation = dp(8).toFloat()
+            elevation = dp(12).toFloat()
+            setPadding(0, dp(5), 0, dp(5))
         }
-        root.addView(suggestionsPanel, LinearLayout.LayoutParams(-1, -2))
 
         searchBox.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -208,6 +225,11 @@ class MainActivity : Activity() {
         }
 
         contentArea = FrameLayout(this)
+        contentArea.addView(suggestionsPanel, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
+            leftMargin = dp(8)
+            rightMargin = dp(8)
+            topMargin = dp(4)
+        })
         root.addView(contentArea, LinearLayout.LayoutParams(-1, 0, 1f))
 
         miniBar = LinearLayout(this).apply {
@@ -237,13 +259,35 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setBackgroundColor(Color.BLACK)
-            // Lift the app navigation farther from Android's system navigation controls.
-            setPadding(dp(3), dp(4), dp(3), dp(30))
+            setPadding(dp(3), dp(3), dp(3), dp(24))
         }
         navFrame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); addView(nav, FrameLayout.LayoutParams(-1, -1)) }
         root.addView(navFrame, LinearLayout.LayoutParams(-1, dp(84)))
         setContentView(root)
         updateNavigation()
+    }
+
+    private fun showSearchMode() {
+        isSearchMode = true
+        topBar.visibility = View.GONE
+        searchRow.visibility = View.VISIBLE
+        searchBox.requestFocus()
+        searchBox.post {
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                .showSoftInput(searchBox, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun exitSearchMode() {
+        isSearchMode = false
+        suggestionTicket++
+        searchHandler.removeCallbacksAndMessages(null)
+        suggestionsPanel.visibility = View.GONE
+        searchBox.clearFocus()
+        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+            .hideSoftInputFromWindow(searchBox.windowToken, 0)
+        searchRow.visibility = View.GONE
+        topBar.visibility = View.VISIBLE
     }
 
     private fun topAction(symbol: String, action: () -> Unit): TextView =
@@ -339,6 +383,7 @@ class MainActivity : Activity() {
             movePlayerTo(miniHost)
             miniBar.visibility = View.VISIBLE
         }
+        if (isSearchMode) exitSearchMode()
         currentTab = tab
         updateNavigation()
         when (tab) {
@@ -511,7 +556,8 @@ class MainActivity : Activity() {
     private fun addCategoryChips(page: LinearLayout) {
         val horizontal = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            setPadding(0, dp(3), 0, dp(12))
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setPadding(0, dp(2), 0, dp(10))
         }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -520,8 +566,8 @@ class MainActivity : Activity() {
         listOf("الكل", "موسيقى", "مباشر", "ألعاب", "بودكاست", "رياضة", "أخبار", "تعليم").forEachIndexed { index, value ->
             val item = label(value, 13f, if (index == 0) Color.BLACK else white, index == 0).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(15), dp(8), dp(15), dp(8))
-                background = rounded(if (index == 0) white else chip, 22f)
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                background = rounded(if (index == 0) white else chip, 9f)
                 setOnClickListener { if (index != 0) searchVideos(value) }
             }
             row.addView(item, LinearLayout.LayoutParams(-2, dp(36)).apply {
@@ -591,15 +637,36 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         if (ticket != suggestionTicket || !searchBox.hasFocus() || searchBox.text.toString().trim() != query) return@runOnUiThread
                         suggestionsPanel.removeAllViews()
-                        suggestions.take(7).forEach { suggestion ->
-                            suggestionsPanel.addView(label("⌕   $suggestion", 14f, white).apply {
-                                setPadding(dp(18), dp(12), dp(18), dp(12))
+                        suggestions.take(7).forEachIndexed { index, suggestion ->
+                            val row = LinearLayout(this).apply {
+                                orientation = LinearLayout.HORIZONTAL
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(15), dp(10), dp(15), dp(10))
+                                isClickable = true
+                                isFocusable = true
                                 setOnClickListener {
                                     searchBox.setText(suggestion)
                                     searchBox.setSelection(suggestion.length)
                                     searchVideos(suggestion)
                                 }
+                            }
+                            row.addView(label("⌕", 21f, muted).apply {
+                                gravity = Gravity.CENTER
+                                setPadding(0, 0, dp(14), 0)
                             })
+                            row.addView(label(suggestion, 14f, white).apply {
+                                maxLines = 1
+                                ellipsize = android.text.TextUtils.TruncateAt.END
+                            }, LinearLayout.LayoutParams(0, -2, 1f))
+                            row.addView(label("↖", 17f, muted).apply { gravity = Gravity.CENTER })
+                            suggestionsPanel.addView(row)
+                            if (index < suggestions.take(7).lastIndex) {
+                                suggestionsPanel.addView(View(this).apply { setBackgroundColor(0xFF303030.toInt()) },
+                                    LinearLayout.LayoutParams(-1, dp(1)).apply {
+                                        leftMargin = dp(50)
+                                        rightMargin = dp(12)
+                                    })
+                            }
                         }
                         suggestionsPanel.visibility = if (suggestions.isEmpty()) View.GONE else View.VISIBLE
                     }
@@ -617,7 +684,7 @@ class MainActivity : Activity() {
         }
         val page = newFeedPage()
         val title = when (type) { "channel" -> "القنوات"; "playlist" -> "قوائم التشغيل"; else -> "الفيديوهات" }
-        addSectionTitle(page, "نتائج $title: $query")
+        if (type != "video") addSectionTitle(page, "نتائج $title: $query")
         suggestionsPanel.visibility = View.GONE
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
@@ -975,7 +1042,8 @@ class MainActivity : Activity() {
         }
         val image = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(chip)
+            background = rounded(chip, 12f)
+            clipToOutline = true
             layoutParams = LinearLayout.LayoutParams(-1, dp(210))
             contentDescription = video.title
         }
@@ -1002,7 +1070,8 @@ class MainActivity : Activity() {
         val textColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         textColumn.addView(label(video.title, 14f, white, true).apply {
             maxLines = 2
-            setPadding(dp(10), 0, dp(4), dp(4))
+            textSize = 15f
+            setPadding(dp(10), 0, dp(4), dp(5))
         })
         val metadata = buildString {
             append(video.channel)
@@ -2050,6 +2119,9 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (customPlayerView != null) {
             hideCustomPlayerView()
+        } else if (isSearchMode) {
+            exitSearchMode()
+            showHome()
         } else if (playerExpanded && currentVideo != null) {
             minimizePlayer()
         } else if (currentTab != "الرئيسية") {
