@@ -20,6 +20,10 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -77,6 +81,9 @@ class MainActivity : Activity() {
 
     private lateinit var root: LinearLayout
     private lateinit var contentArea: FrameLayout
+    private lateinit var suggestionsPanel: LinearLayout
+    private val searchHandler = Handler(Looper.getMainLooper())
+    private var suggestionTicket = 0
     private lateinit var miniBar: LinearLayout
     private lateinit var miniHost: FrameLayout
     private lateinit var miniTitle: TextView
@@ -100,6 +107,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = Color.BLACK
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         CookieManager.getInstance().setAcceptCookie(true)
         buildAppShell()
         showStartupProgress(true)
@@ -178,6 +186,26 @@ class MainActivity : Activity() {
         }
         searchRow.addView(searchButton, LinearLayout.LayoutParams(dp(48), dp(45)))
         root.addView(searchRow)
+
+        suggestionsPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(panel)
+            visibility = View.GONE
+            elevation = dp(8).toFloat()
+        }
+        root.addView(suggestionsPanel, LinearLayout.LayoutParams(-1, -2))
+
+        searchBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                requestSearchSuggestions(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        searchBox.setOnFocusChangeListener { _, focused ->
+            if (!focused) suggestionsPanel.visibility = View.GONE
+            else requestSearchSuggestions(searchBox.text.toString())
+        }
 
         contentArea = FrameLayout(this)
         root.addView(contentArea, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -520,25 +548,63 @@ class MainActivity : Activity() {
         val q = query.trim()
         if (q.isEmpty()) return
         rememberSearch(q)
-        val typeNames = arrayOf("فيديوهات", "قنوات", "قوائم تشغيل")
-        val orderNames = arrayOf("الأكثر صلة", "الأحدث", "الأعلى مشاهدة")
-        val durationNames = arrayOf("أي مدة", "أقل من 4 دقائق", "4 إلى 20 دقيقة", "أكثر من 20 دقيقة")
-        val dateNames = arrayOf("أي وقت", "آخر ساعة", "اليوم", "هذا الأسبوع", "هذا الشهر", "هذا العام")
-        var typeIndex = 0; var orderIndex = 0; var durationIndex = 0; var dateIndex = 0
-        val filters = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
-        fun addChoice(title: String, options: Array<String>, initial: Int, changed: (Int) -> Unit) {
-            val row = label("$title: ${options[initial]}  ▾", 15f, white).apply { setPadding(dp(8), dp(13), dp(8), dp(13)); setOnClickListener {
-                AlertDialog.Builder(this@MainActivity).setTitle(title).setSingleChoiceItems(options, initial) { dialog, which -> changed(which); text = "$title: ${options[which]}  ▾"; dialog.dismiss() }.show()
-            } }
-            filters.addView(row)
+        suggestionTicket++
+        searchHandler.removeCallbacksAndMessages(null)
+        suggestionsPanel.visibility = View.GONE
+        searchBox.clearFocus()
+        searchYoutubeResources(q, "video")
+    }
+
+    private fun requestSearchSuggestions(raw: String) {
+        val query = raw.trim()
+        suggestionTicket++
+        val ticket = suggestionTicket
+        searchHandler.removeCallbacksAndMessages(null)
+        if (query.length < 2 || !searchBox.hasFocus()) {
+            suggestionsPanel.visibility = View.GONE
+            return
         }
-        addChoice("نوع النتائج", typeNames, 0) { typeIndex = it }
-        addChoice("ترتيب النتائج", orderNames, 0) { orderIndex = it }
-        addChoice("مدة الفيديو", durationNames, 0) { durationIndex = it }
-        addChoice("تاريخ الرفع", dateNames, 0) { dateIndex = it }
-        AlertDialog.Builder(this).setTitle("بحث YouTube").setView(filters)
-            .setPositiveButton("بحث") { _, _ -> searchYoutubeResources(q, listOf("video", "channel", "playlist")[typeIndex], listOf("relevance", "date", "viewCount")[orderIndex], durationIndex, dateIndex) }
-            .setNegativeButton("إلغاء", null).show()
+        searchHandler.postDelayed({
+            executor.execute {
+                try {
+                    val encoded = URLEncoder.encode(query, "UTF-8")
+                    val url = URL("https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&ds=yt&hl=ar&gl=TR&q=$encoded")
+                    val connection = url.openConnection() as HttpURLConnection
+                    connection.connectTimeout = 7000
+                    connection.readTimeout = 7000
+                    val rawResponse = connection.inputStream.bufferedReader().use { it.readText() }
+                    connection.disconnect()
+                    val start = rawResponse.indexOf('[')
+                    val end = rawResponse.lastIndexOf(']')
+                    val suggestions = ArrayList<String>()
+                    if (start >= 0 && end > start) {
+                        val array = org.json.JSONArray(rawResponse.substring(start, end + 1))
+                        val entries = array.optJSONArray(1)
+                        if (entries != null) for (i in 0 until entries.length()) {
+                            val value = entries.optJSONArray(i)?.optString(0).orEmpty()
+                            if (value.isNotBlank()) suggestions.add(value)
+                        }
+                    }
+                    runOnUiThread {
+                        if (ticket != suggestionTicket || !searchBox.hasFocus() || searchBox.text.toString().trim() != query) return@runOnUiThread
+                        suggestionsPanel.removeAllViews()
+                        suggestions.take(7).forEach { suggestion ->
+                            suggestionsPanel.addView(label("⌕   $suggestion", 14f, white).apply {
+                                setPadding(dp(18), dp(12), dp(18), dp(12))
+                                setOnClickListener {
+                                    searchBox.setText(suggestion)
+                                    searchBox.setSelection(suggestion.length)
+                                    searchVideos(suggestion)
+                                }
+                            })
+                        }
+                        suggestionsPanel.visibility = if (suggestions.isEmpty()) View.GONE else View.VISIBLE
+                    }
+                } catch (_: Exception) {
+                    runOnUiThread { if (ticket == suggestionTicket) suggestionsPanel.visibility = View.GONE }
+                }
+            }
+        }, 300L)
     }
 
     private fun searchYoutubeResources(query: String, type: String, order: String = "relevance", durationIndex: Int = 0, dateIndex: Int = 0) {
@@ -549,6 +615,7 @@ class MainActivity : Activity() {
         val page = newFeedPage()
         val title = when (type) { "channel" -> "القنوات"; "playlist" -> "قوائم التشغيل"; else -> "الفيديوهات" }
         addSectionTitle(page, "نتائج $title: $query")
+        suggestionsPanel.visibility = View.GONE
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
         miniBar.visibility = if (currentVideo != null) View.VISIBLE else View.GONE
