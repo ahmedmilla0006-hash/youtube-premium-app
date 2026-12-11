@@ -107,6 +107,7 @@ class MainActivity : Activity() {
     private var homeFeedTicket = 0
     private var subscriptionFeedTicket = 0
     private var playerZoom = 1f
+    private var usingWatchPageTest = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -945,6 +946,7 @@ class MainActivity : Activity() {
         }
         val video = shortsVideos[index]
         currentVideo = video
+        usingWatchPageTest = false
         rememberVideo(video)
         playerExpanded = true
         miniBar.visibility = View.GONE
@@ -1416,6 +1418,27 @@ class MainActivity : Activity() {
             setOnClickListener { showPlaylistPicker(video) }
         })
         page.addView(actions)
+        val playerModeTest = label("تجربة صفحة YouTube الأصلية داخل التطبيق", 12f, white, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(chip, 20f)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setOnClickListener {
+                val webView = playerWeb
+                if (webView == null) return@setOnClickListener
+                if (usingWatchPageTest) {
+                    usingWatchPageTest = false
+                    text = "تجربة صفحة YouTube الأصلية داخل التطبيق"
+                    loadEmbeddedVideo(video.id)
+                } else {
+                    usingWatchPageTest = true
+                    text = "العودة إلى المشغل المضمن"
+                    webView.loadUrl("https://www.youtube.com/watch?v=${video.id}")
+                }
+            }
+        }
+        page.addView(playerModeTest, LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(dp(14), dp(4), dp(14), dp(10))
+        })
         val channelRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
