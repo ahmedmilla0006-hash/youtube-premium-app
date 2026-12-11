@@ -5,12 +5,13 @@ plugins {
 android {
     namespace = "com.ypremium.app"
     compileSdk = 35
+    val buildNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orElse("7").get().toInt()
     defaultConfig {
         applicationId = "com.ypremium.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.4"
+        versionCode = buildNumber
+        versionName = "1.4.$buildNumber"
     }
     buildFeatures { buildConfig = true }
     defaultConfig {
