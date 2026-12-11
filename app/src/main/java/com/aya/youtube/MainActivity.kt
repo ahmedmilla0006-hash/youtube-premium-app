@@ -24,6 +24,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ScaleGestureDetector
 import android.view.inputmethod.EditorInfo
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -90,6 +91,7 @@ class MainActivity : Activity() {
     private var currentTab = "الرئيسية"
     private var playerExpanded = false
     private var requestNumber = 0
+    private var playerZoom = 1f
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1192,6 +1194,18 @@ class MainActivity : Activity() {
             settings.mediaPlaybackRequiresUserGesture = false
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
+            val zoomDetector = ScaleGestureDetector(this@MainActivity, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    playerZoom = (playerZoom * detector.scaleFactor).coerceIn(1f, 2.5f)
+                    scaleX = playerZoom
+                    scaleY = playerZoom
+                    return true
+                }
+            })
+            setOnTouchListener { _, event ->
+                zoomDetector.onTouchEvent(event)
+                zoomDetector.isInProgress
+            }
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             webChromeClient = object : WebChromeClient() {
                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
@@ -1730,37 +1744,52 @@ class MainActivity : Activity() {
 
     private fun showSettingsPage() {
         val prefs = getSharedPreferences("ypremium_settings", MODE_PRIVATE)
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(22), dp(20), dp(24))
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(22), dp(20), dp(28)) }
+        page.addView(label("الإعدادات", 25f, white, true))
+        fun section(title: String) { page.addView(label(title, 18f, white, true).apply { setPadding(0, dp(22), 0, dp(8)) }) }
+        fun item(title: String, detail: String = "", action: () -> Unit) {
+            page.addView(LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(13), dp(4), dp(13)); addView(label(title, 16f, white, true)); if (detail.isNotBlank()) addView(label(detail, 12f, muted).apply { setPadding(0, dp(4), 0, 0) }); setOnClickListener { action() } })
         }
-        page.addView(label("الإعدادات", 24f, white, true))
-        page.addView(label("إعدادات التطبيق", 13f, muted).apply { setPadding(0, dp(5), 0, dp(18)) })
-        val row = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(12), 0, dp(12))
+        fun toggle(title: String, key: String, default: Boolean) {
+            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, dp(12)) }
+            row.addView(label(title, 15f, white), LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(android.widget.Switch(this).apply { isChecked = prefs.getBoolean(key, default); setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean(key, checked).apply() } })
+            page.addView(row)
         }
-        row.addView(label("تشغيل الفيديو تلقائياً", 15f, white), LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(android.widget.Switch(this).apply {
-            isChecked = prefs.getBoolean("autoplay", true)
-            setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("autoplay", checked).apply() }
-        })
-        page.addView(row)
-        val captionsRow = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(12), 0, dp(12))
-        }
-        captionsRow.addView(label("إظهار الترجمة تلقائياً", 15f, white), LinearLayout.LayoutParams(0, -2, 1f))
-        captionsRow.addView(android.widget.Switch(this).apply {
-            isChecked = prefs.getBoolean("captions", false)
-            setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("captions", checked).apply() }
-        })
-        page.addView(captionsRow)
-        page.addView(label("الجودة والسرعة واختيار مسار الترجمة تُدار من مشغل YouTube الرسمي. إعداد الترجمة هنا يطلب إظهارها تلقائياً عند توفرها، وقد لا تتوفر لكل فيديو.", 13f, muted).apply {
-            setPadding(0, dp(14), 0, dp(18))
-        })
+        section("إعدادات الفيديو والصوت المفضلة")
+        item("الجودة", "اختر الجودة من إعدادات مشغل YouTube أثناء تشغيل الفيديو.") { showNotice("الجودة", "الجودة المتاحة يحددها الفيديو ومشغل YouTube.") }
+        toggle("التشغيل التلقائي", "autoplay", true)
+        toggle("الترجمة التلقائية", "captions", false)
+        toggle("توفير البيانات", "data_saver", false)
+        item("تكبير وتصغير الفيديو", "قرّب أو أبعد إصبعيك فوق الفيديو للتكبير حتى 2.5×.") { showNotice("تكبير الفيديو", "استخدم إصبعين على الفيديو للتكبير والتصغير.") }
+        section("الحساب وإمكانية الوصول")
+        item("تبديل الحساب أو إدارته") { showAccountPage() }
+        item("اللغة") { AlertDialog.Builder(this).setTitle("اللغة").setItems(arrayOf("لغة الجهاز", "العربية", "English", "Türkçe")) { _, i -> prefs.edit().putString("app_language", arrayOf("system", "ar", "en", "tr")[i]).apply(); showNotice("اللغة", "تم حفظ اختيار اللغة؛ تطبيقه الكامل يحتاج دعم ترجمة الواجهة.") }.show() }
+        toggle("تقليل الحركة", "reduce_motion", false)
+        section("الخصوصية والبيانات")
+        item("بياناتك في YouTube") { openExternal("https://myaccount.google.com/yourdata/youtube") }
+        item("سجل المشاهدة") { openExternal("https://www.youtube.com/feed/history") }
+        item("إدارة نشاط YouTube") { openExternal("https://myactivity.google.com/product/youtube") }
+        section("الخدمات والاشتراكات")
+        item("YouTube Premium") { openExternal("https://www.youtube.com/premium") }
+        item("الاشتراكات والمشتريات") { openExternal("https://www.youtube.com/paid_memberships") }
+        item("الفوترة والدفعات") { openExternal("https://payments.google.com/") }
+        item("الإشعارات") { openExternal("https://www.youtube.com/account_notifications") }
+        item("مركز العائلة") { openExternal("https://families.google.com/") }
+        item("المشاهدة على التلفزيون") { openExternal("https://www.youtube.com/tv") }
+        item("المحادثات المباشرة", "خيارات الدردشة تظهر داخل البثوث التي تدعمها.") { showNotice("المحادثات المباشرة", "افتح بثاً مباشراً يدعم الدردشة لعرض خياراتها.") }
+        section("المساعدة والسياسات")
+        item("مساعدة YouTube") { openExternal("https://support.google.com/youtube/") }
+        item("إرسال ملاحظات") { openExternal("https://www.youtube.com/send_feedback") }
+        item("بنود خدمة YouTube") { openExternal("https://www.youtube.com/t/terms") }
+        item("لمحة عن التطبيق") { showNotice("Y Premium", "تطبيق مستقل يستخدم مشغل YouTube وواجهات YouTube API الرسمية. بعض وظائف الحساب تتطلب صلاحيات Google الرسمية.") }
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
+    }
+
+    private fun openExternal(url: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+        catch (_: Exception) { showNotice("تعذر فتح الصفحة", "تحقق من وجود متصفح واتصال الإنترنت.") }
     }
 
     private fun showAccountPage() {
