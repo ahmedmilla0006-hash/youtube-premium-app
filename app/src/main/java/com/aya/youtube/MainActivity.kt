@@ -627,8 +627,12 @@ class MainActivity : Activity() {
                             putExtra(android.content.Intent.EXTRA_TEXT, "https://www.youtube.com/shorts/${video.id}")
                         }
                         startActivity(android.content.Intent.createChooser(send, "مشاركة المقطع"))
+                    } else if (symbol == "♡") {
+                        rateVideo(video.id)
+                    } else if (symbol == "تعليق") {
+                        openVideo(video)
                     } else {
-                        showNotice("Shorts", "تسجيل الدخول مطلوب لتفعيل الإعجاب والتعليقات والحفظ.")
+                        showPlaylistPicker(video)
                     }
                 }
             })
@@ -944,6 +948,7 @@ class MainActivity : Activity() {
 
     private fun openVideo(video: VideoItem) {
         currentVideo = video
+        rememberVideo(video)
         playerExpanded = true
         miniBar.visibility = View.GONE
         miniTitle.text = video.title
@@ -1011,9 +1016,13 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
-        channelRow.addView(label("●", 26f, 0xFFBDBDBD.toInt()))
+        channelRow.addView(label("●", 26f, 0xFFBDBDBD.toInt()).apply {
+            setOnClickListener { openChannel(video.channelId, video.channel) }
+        })
         val channelInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
-        channelInfo.addView(label(video.channel, 14f, white, true))
+        channelInfo.addView(label(video.channel, 14f, white, true).apply {
+            setOnClickListener { openChannel(video.channelId, video.channel) }
+        })
         channelInfo.addView(label("قناة YouTube", 11f, muted))
         channelRow.addView(channelInfo, LinearLayout.LayoutParams(0, -2, 1f))
         channelRow.addView(label("اشتراك", 13f, Color.BLACK, true).apply {
@@ -1022,6 +1031,10 @@ class MainActivity : Activity() {
             setOnClickListener { subscribeToChannel(video.channelId) }
         })
         page.addView(channelRow)
+        page.addView(label("فتح القناة", 12f, muted).apply {
+            setPadding(dp(14), dp(4), dp(14), dp(8))
+            setOnClickListener { openChannel(video.channelId, video.channel) }
+        })
         page.addView(label("التعليقات", 16f, white, true).apply {
             setPadding(dp(14), dp(15), dp(14), dp(6))
         })
@@ -1127,7 +1140,8 @@ class MainActivity : Activity() {
         when (currentTab) {
             "Shorts" -> showShorts()
             "الاشتراكات" -> showSubscriptionsPage()
-            "أنت" -> showNotice("أنت", "المكتبة وسجل المشاهدة سيُضافان بعد ربط الحساب.")
+            "أنت" -> showAccountPage()
+            "المكتبة" -> showLibraryPage()
             else -> showHome()
         }
         miniHost.removeAllViews()
@@ -1151,6 +1165,17 @@ class MainActivity : Activity() {
         miniBar.visibility = View.GONE
         playerExpanded = false
         showHome()
+    }
+
+
+    private fun openChannel(channelId: String, channelName: String) {
+        if (channelId.isBlank()) { showNotice("القناة", "معرّف القناة غير متاح."); return }
+        val page = newFeedPage()
+        addSectionTitle(page, channelName)
+        addInfoCard(page, "أحدث فيديوهات القناة")
+        contentArea.removeAllViews()
+        contentArea.addView(wrapScroll(page))
+        loadVideoList("https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&channelId=${URLEncoder.encode(channelId, "UTF-8")}&order=date&maxResults=25&key=${BuildConfig.YOUTUBE_API_KEY}", page)
     }
 
     private fun showSubscriptionsPage() {
@@ -1418,6 +1443,26 @@ class MainActivity : Activity() {
                 libraryPrefs().edit().remove("history").apply()
                 showLibraryPage()
             }
+        })
+
+        page.addView(label("مسح المشاهدة لاحقاً", 13f, 0xFFFF7777.toInt(), true).apply {
+            setPadding(0, dp(8), 0, dp(10))
+            setOnClickListener { libraryPrefs().edit().remove("watch_later").apply(); showLibraryPage() }
+        })
+        page.addView(label("عمليات البحث الأخيرة", 17f, white, true).apply {
+            setPadding(0, dp(18), 0, dp(8))
+        })
+        val searches = libraryPrefs().getString("search_history", "").orEmpty().split("\\n").filter { it.isNotBlank() }
+        if (searches.isEmpty()) page.addView(label("لا يوجد سجل بحث.", 13f, muted))
+        else searches.forEach { term ->
+            page.addView(label("⌕  $term", 13f, muted).apply {
+                setPadding(dp(8), dp(7), dp(8), dp(7))
+                setOnClickListener { searchBox.setText(term); searchVideos(term) }
+            })
+        }
+        page.addView(label("مسح سجل البحث", 13f, 0xFFFF7777.toInt(), true).apply {
+            setPadding(0, dp(12), 0, dp(8))
+            setOnClickListener { libraryPrefs().edit().remove("search_history").apply(); showLibraryPage() }
         })
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
