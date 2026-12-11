@@ -9,7 +9,7 @@ android {
         applicationId = "com.aya.youtube"
         minSdk = 23
         targetSdk = 35
-        versionCode = 4
+        versionCode = 5
         versionName = "1.3"
     }
     buildFeatures { buildConfig = true }
@@ -19,6 +19,24 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        create("stable") {
+            val keyPath = System.getenv("ANDROID_KEYSTORE_PATH")
+                ?: error("ANDROID_KEYSTORE_PATH is required for a stable APK signature")
+            val signingPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                ?: error("ANDROID_KEYSTORE_PASSWORD GitHub Secret is required")
+            storeFile = file(keyPath)
+            storePassword = signingPassword
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                ?: error("ANDROID_KEY_ALIAS GitHub Secret is required")
+            keyPassword = signingPassword
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("stable")
+        }
     }
     kotlinOptions { jvmTarget = "17" }
 }
