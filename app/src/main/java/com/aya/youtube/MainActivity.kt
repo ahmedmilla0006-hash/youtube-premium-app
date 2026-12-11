@@ -268,6 +268,7 @@ class MainActivity : Activity() {
     }
 
     private fun selectTab(tab: String) {
+        if (tab != "الرئيسية" && ::navFrame.isInitialized) showStartupProgress(false)
         if (playerExpanded && currentVideo != null) {
             playerExpanded = false
             miniHost.removeAllViews()
@@ -301,6 +302,7 @@ class MainActivity : Activity() {
             loadSubscribedFeed(token, page)
             return
         }
+        showStartupProgress(false)
         addSectionTitle(page, "مقترحة لك")
         val connect = label("اربط YouTube لاقتراح فيديوهات من اشتراكاتك", 14f, Color.BLACK, true).apply {
             gravity = Gravity.CENTER
