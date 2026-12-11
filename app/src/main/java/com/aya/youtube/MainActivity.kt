@@ -1,24 +1,18 @@
 package com.aya.youtube
 
 import android.app.Activity
-import android.app.PictureInPictureParams
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
+import android.graphics.BitmapFactory
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
+import android.widget.*
+import android.graphics.Color
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -26,194 +20,171 @@ import java.net.URLEncoder
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private var player: ExoPlayer? = null
-    private lateinit var playerView: PlayerView
+    private val bg = Color.rgb(15,15,15)
+    private val panel = Color.rgb( thirty(), thirty(), thirty())
+    private val white = Color.WHITE
+    private val muted = Color.LTGRAY
+    private val executor = Executors.newFixedThreadPool(4)
+    private lateinit var root: LinearLayout
+    private lateinit var content: LinearLayout
     private lateinit var status: TextView
-    private lateinit var results: LinearLayout
-    private lateinit var youtubePlayer: WebView
-    private val executor = Executors.newSingleThreadExecutor()
+    private lateinit var search: EditText
+    private lateinit var web: WebView
+    private var currentTab = "الرئيسية"
+
+    private fun thirty() =  thirtyValue
+    private val thirtyValue = 35
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        buildHome()
+        CookieManager.getInstance().setAcceptCookie(true)
+        buildShell()
+        loadHome()
     }
 
-    private fun buildHome() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(20, 28, 20, 20)
-            setBackgroundColor(0xFF101114.toInt())
+    private fun buildShell() {
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(16,12,16,8) }
+        top.addView(TextView(this).apply { text = "▶  YouTube"; textSize = 23f; setTextColor(white); setTypeface(null, android.graphics.Typeface.BOLD) }, LinearLayout.LayoutParams(0,-2,1f))
+        top.addView(TextView(this).apply { text="📺"; textSize=22f; setTextColor(white) })
+        root.addView(top)
+        val searchRow = LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(12,4,12,10); gravity=Gravity.CENTER_VERTICAL }
+        search = EditText(this).apply {
+            hint="بحث في YouTube"; setSingleLine(true); textSize=15f; setTextColor(white); setHintTextColor(0xFFAAAAAA.toInt())
+            setPadding(16,0,16,0); background=rounded(0xFF272727.toInt(),28)
         }
-        root.addView(TextView(this).apply {
-            text = "مشغّل الفيديو"
-            textSize = 26f
-            gravity = Gravity.CENTER
-            setTextColor(-1)
-        }, matchWidth())
-
-        val searchInput = EditText(this).apply {
-            hint = "ابحث عن فيديوهات YouTube"
-            setSingleLine(true)
-            setTextColor(-1)
-            setHintTextColor(0xFF9297A2.toInt())
+        searchRow.addView(search,LinearLayout.LayoutParams(0,48,1f))
+        searchRow.addView(TextView(this).apply {
+            text="⌕"; textSize=28f; gravity=Gravity.CENTER; setTextColor(white); setPadding(14,0,14,0)
+            setOnClickListener { searchYouTube(search.text.toString()) }
+        })
+        root.addView(searchRow)
+        status=TextView(this).apply { setTextColor(muted); textSize=12f; setPadding(16,2,16,6) }
+        root.addView(status)
+        val scroll=ScrollView(this).apply { isFillViewport=true }
+        content=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(0,0,0,16) }
+        scroll.addView(content)
+        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val nav=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER; setPadding(2,8,2,8); setBackgroundColor(0xFF181818.toInt()) }
+        listOf("الرئيسية","Shorts","الاشتراكات","أنت").forEach { label ->
+            nav.addView(TextView(this).apply {
+                text=when(label){"الرئيسية"->"⌂\nالرئيسية";"Shorts"->"▶\nShorts";"الاشتراكات"->"▣\nالاشتراكات";else->"◉\nأنت"}
+                gravity=Gravity.CENTER; textSize=11f; setTextColor(if(label==currentTab) white else 0xFFAAAAAA.toInt())
+                setOnClickListener { selectTab(label) }
+            },LinearLayout.LayoutParams(0,54,1f))
         }
-        root.addView(searchInput, matchWidth())
-        root.addView(Button(this).apply {
-            text = "بحث"
-            setOnClickListener { searchYouTube(searchInput.text.toString().trim()) }
-        }, matchWidth())
-
-        status = TextView(this).apply {
-            text = if (BuildConfig.YOUTUBE_API_KEY.isBlank()) "مفتاح البحث غير موجود في إعدادات البناء." else "ابحث عن فيديو لعرض النتائج هنا."
-            setTextColor(0xFFB8BBC3.toInt())
-            setPadding(0, 10, 0, 10)
+        root.addView(nav)
+        web=WebView(this).apply {
+            settings.javaScriptEnabled=true; settings.domStorageEnabled=true
+            settings.mediaPlaybackRequiresUserGesture=true
+            settings.userAgentString=settings.userAgentString.replace("; wv","")
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this,true)
+            webChromeClient=WebChromeClient()
+            webViewClient=WebViewClient()
+            setBackgroundColor(Color.BLACK)
+            visibility=View.GONE
         }
-        root.addView(status, matchWidth())
-
-        youtubePlayer = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            webChromeClient = WebChromeClient()
-            webViewClient = WebViewClient()
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(-1, 230)
-        }
-        root.addView(youtubePlayer)
-        results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(results, matchWidth())
-
-        root.addView(TextView(this).apply {
-            text = "— تشغيل رابط فيديو مباشر —"
-            gravity = Gravity.CENTER
-            setTextColor(0xFFB8BBC3.toInt())
-            setPadding(0, 16, 0, 6)
-        }, matchWidth())
-        val directInput = EditText(this).apply {
-            hint = "رابط MP4 أو بث مباشر تملك حق الوصول إليه"
-            setSingleLine(true)
-            setTextColor(-1)
-            setHintTextColor(0xFF9297A2.toInt())
-        }
-        root.addView(directInput, matchWidth())
-        root.addView(Button(this).apply {
-            text = "تشغيل الرابط داخل التطبيق"
-            setOnClickListener { playDirectUrl(directInput.text.toString().trim()) }
-        }, matchWidth())
-        playerView = PlayerView(this).apply {
-            useController = true
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(-1, 230)
-        }
-        root.addView(playerView)
         setContentView(root)
     }
 
-    private fun searchYouTube(query: String) {
-        if (query.isBlank()) { status.text = "اكتب عبارة البحث أولاً."; return }
-        if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
-            status.text = "لم يصل مفتاح API إلى البناء. تحقق من GitHub Secret باسم YOUTUBE_API_KEY."
-            return
+    private fun rounded(color:Int,radius:Float)=android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius=radius }
+    private fun selectTab(tab:String) {
+        currentTab=tab
+        when(tab) {
+            "الرئيسية"->loadHome()
+            "Shorts"->loadShorts()
+            "الاشتراكات"->{ content.removeAllViews(); heading("الاشتراكات"); message("تسجيل الدخول الرسمي غير مفعّل بعد. يمكنك البحث ومشاهدة الفيديوهات المتاحة عبر YouTube.") }
+            else->{ content.removeAllViews(); heading("أنت"); message("سجل المشاهدة والمكتبة الشخصية يتطلبان ربط حساب Google بتفويض OAuth الرسمي.") }
         }
-        status.text = "جارٍ البحث عن الفيديوهات…"
-        results.removeAllViews()
+    }
+    private fun heading(s:String) { content.addView(TextView(this).apply { text=s; textSize=21f; setTextColor(white); setPadding(16,14,16,12); setTypeface(null,1) }) }
+    private fun message(s:String) { content.addView(TextView(this).apply { text=s; textSize=14f; setTextColor(muted); setPadding(18,10,18,24) }) }
+    private fun chips() {
+        val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; setPadding(12,4,12,12) }
+        listOf("الكل","موسيقى","ألعاب","مباشر","أخبار","رياضة").forEachIndexed { i, c ->
+            val b=TextView(this).apply { text=c; textSize=13f; setTextColor(if(i==0) Color.BLACK else white); gravity=Gravity.CENTER; setPadding(16,9,16,9); background=rounded(if(i==0) white else 0xFF272727.toInt(),24f) }
+            row.addView(b,LinearLayout.LayoutParams(-2,-2).apply { rightMargin=8 })
+            b.setOnClickListener { searchYouTube(c) }
+        }
+        content.addView(row)
+    }
+    private fun loadHome() {
+        content.removeAllViews(); chips(); heading("فيديوهات مقترحة")
+        if(BuildConfig.YOUTUBE_API_KEY.isBlank()) { message("أضف YOUTUBE_API_KEY إلى GitHub Secrets لعرض الفيديوهات والصور المصغّرة."); return }
+        status.text="جارٍ تحميل الفيديوهات الشائعة…"
+        request("https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&chart=mostPopular&regionCode=TR&maxResults=20&key=${BuildConfig.YOUTUBE_API_KEY}")
+    }
+    private fun loadShorts() { content.removeAllViews(); heading("Shorts"); message("مقاطع قصيرة للعرض والاستكشاف"); searchYouTube("shorts") }
+    private fun searchYouTube(q:String) {
+        if(q.isBlank()) return
+        if(BuildConfig.YOUTUBE_API_KEY.isBlank()) { status.text="مفتاح API غير موجود في البناء."; return }
+        content.removeAllViews(); heading("نتائج البحث: $q"); status.text="جارٍ البحث…"
+        val encoded=URLEncoder.encode(q,"UTF-8")
+        request("https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=20&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}")
+    }
+    private fun request(endpoint:String) {
         executor.execute {
             try {
-                val encoded = URLEncoder.encode(query, "UTF-8")
-                val endpoint = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=15&q=$encoded&key=${BuildConfig.YOUTUBE_API_KEY}"
-                val connection = URL(endpoint).openConnection() as HttpURLConnection
-                connection.connectTimeout = 15000
-                connection.readTimeout = 15000
-                val response = connection.inputStream.bufferedReader().use { it.readText() }
-                connection.disconnect()
-                val items = JSONObject(response).optJSONArray("items")
+                val c=URL(endpoint).openConnection() as HttpURLConnection
+                c.connectTimeout=15000; c.readTimeout=15000
+                val code=c.responseCode
+                val body=(if(code in 200..299)c.inputStream else c.errorStream).bufferedReader().use{it.readText()}
+                c.disconnect()
+                val json=JSONObject(body); val items=json.optJSONArray("items")
                 runOnUiThread {
-                    results.removeAllViews()
-                    if (items == null || items.length() == 0) {
-                        status.text = "لم نعثر على نتائج."
-                        return@runOnUiThread
-                    }
-                    status.text = "نتائج البحث: ${items.length()}"
-                    for (i in 0 until items.length()) {
-                        val item = items.getJSONObject(i)
-                        val id = item.getJSONObject("id").optString("videoId")
-                        val snippet = item.getJSONObject("snippet")
-                        results.addView(Button(this).apply {
-                            text = "${snippet.optString("title")}\n${snippet.optString("channelTitle")}"
-                            isAllCaps = false
-                            setOnClickListener { playYouTube(id) }
-                        }, matchWidth())
+                    if(items==null || items.length()==0) { status.text="لا توجد نتائج أو انتهت حصة API."; return@runOnUiThread }
+                    status.text="تم تحميل ${items.length()} فيديو"
+                    for(i in 0 until items.length()) {
+                        val item=items.getJSONObject(i); val snippet=item.optJSONObject("snippet") ?: continue
+                        val id=item.optJSONObject("id")?.optString("videoId")?.takeIf{it!="null"}
+                            ?: item.optString("id").takeIf{it.isNotBlank()}
+                        if(id.isNullOrBlank()) continue
+                        addVideoCard(id,snippet)
                     }
                 }
-            } catch (error: Exception) {
-                runOnUiThread { status.text = "تعذر البحث. تحقق من المفتاح والحصة والاتصال." }
+            } catch(e:Exception) { runOnUiThread { status.text="تعذر الاتصال بـYouTube. تحقق من الإنترنت ومفتاح API." } }
+        }
+    }
+    private fun addVideoCard(id:String,s:JSONObject) {
+        val card=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(0,8,0,18) }
+        val thumb=ImageView(this).apply { scaleType=ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF272727.toInt()); layoutParams=LinearLayout.LayoutParams(-1,205) }
+        card.addView(thumb)
+        val title=TextView(this).apply { text=s.optString("title"); textSize=15f; setTextColor(white); setPadding(14,9,14,2); maxLines=2 }
+        card.addView(title)
+        card.addView(TextView(this).apply { text=s.optString("channelTitle"); textSize=12f; setTextColor(0xFFAAAAAA.toInt()); setPadding(14,2,14,0) })
+        card.setOnClickListener { playYouTube(id) }
+        content.addView(card)
+        val thumbs=s.optJSONObject("thumbnails")
+        val imageUrl=thumbs?.optJSONObject("high")?.optString("url")
+            ?: thumbs?.optJSONObject("medium")?.optString("url")
+            ?: thumbs?.optJSONObject("default")?.optString("url")
+        if(!imageUrl.isNullOrBlank()) executor.execute {
+            try { val conn=URL(imageUrl).openConnection(); conn.connectTimeout=10000; conn.readTimeout=10000
+                val bitmap=BitmapFactory.decodeStream(conn.getInputStream())
+                runOnUiThread { if(bitmap!=null) thumb.setImageBitmap(bitmap) }
+            } catch(_:Exception) {}
+        }
+    }
+    private fun playYouTube(id:String) {
+        content.removeAllViews()
+        heading("مشاهدة الفيديو")
+        val frame=WebView(this).apply {
+            layoutParams=LinearLayout.LayoutParams(-1,230)
+            settings.javaScriptEnabled=true; settings.domStorageEnabled=true
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this,true)
+            webChromeClient=WebChromeClient(); webViewClient=WebViewClient()
+        }
+        content.addView(frame)
+        frame.loadUrl("https://www.youtube.com/embed/$id?playsinline=1")
+        content.addView(TextView(this).apply {
+            text="إذا لم يعمل التضمين لهذا الفيديو، افتحه في تطبيق YouTube."
+            setTextColor(muted); setPadding(16,12,16,8)
+        })
+        content.addView(Button(this).apply {
+            text="فتح في YouTube"; setOnClickListener {
+                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$id")))
             }
-        }
+        },LinearLayout.LayoutParams(-1,-2).apply { setMargins(16,4,16,12) })
     }
-
-    private fun playYouTube(videoId: String) {
-        if (videoId.isBlank()) return
-        playerView.visibility = View.GONE
-        youtubePlayer.visibility = View.VISIBLE
-        youtubePlayer.loadDataWithBaseURL(
-            "https://www.youtube.com",
-            """<!doctype html><html><body style="margin:0;background:#000">
-            <iframe width="100%" height="230" src="https://www.youtube.com/embed/$videoId?playsinline=1"
-            title="YouTube video player" frameborder="0"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            allowfullscreen></iframe></body></html>""",
-            "text/html", "UTF-8", null
-        )
-        status.text = "الفيديو يعمل عبر مشغّل YouTube الرسمي."
-    }
-
-    private fun matchWidth() = LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
-
-    private fun playDirectUrl(rawUrl: String) {
-        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull()
-        if (uri == null || (uri.scheme != "https" && uri.scheme != "http") || uri.host.isNullOrBlank()) {
-            status.text = "أدخل رابط فيديو مباشر صحيحاً."
-            return
-        }
-        youtubePlayer.visibility = View.GONE
-        runCatching {
-            if (player == null) {
-                player = ExoPlayer.Builder(this).build().also {
-                    playerView.player = it
-                    it.addListener(object : Player.Listener {
-                        override fun onPlaybackStateChanged(playbackState: Int) {
-                            status.text = when (playbackState) {
-                                Player.STATE_BUFFERING -> "جارٍ تحميل الفيديو…"
-                                Player.STATE_READY -> "الفيديو جاهز للتشغيل"
-                                Player.STATE_ENDED -> "انتهى الفيديو"
-                                else -> status.text
-                            }
-                        }
-                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                            status.text = "تعذر تشغيل الرابط أو أن تنسيقه غير مدعوم."
-                        }
-                    })
-                }
-            }
-            playerView.visibility = View.VISIBLE
-            player?.setMediaItem(MediaItem.fromUri(uri))
-            player?.prepare()
-            player?.playWhenReady = true
-        }.onFailure { status.text = "تعذر فتح مشغل الفيديو." }
-    }
-
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && player?.isPlaying == true) {
-            enterPictureInPictureMode(PictureInPictureParams.Builder()
-                .setAspectRatio(android.util.Rational(16, 9)).build())
-        }
-    }
-
-    override fun onDestroy() {
-        playerView.player = null
-        player?.release()
-        youtubePlayer.destroy()
-        executor.shutdownNow()
-        super.onDestroy()
-    }
+    override fun onDestroy() { executor.shutdownNow(); super.onDestroy() }
 }
