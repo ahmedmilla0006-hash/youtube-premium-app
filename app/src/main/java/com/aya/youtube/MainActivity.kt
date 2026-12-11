@@ -466,13 +466,20 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("نوع نتائج البحث")
             .setItems(arrayOf("فيديوهات", "قنوات", "قوائم تشغيل")) { _, which ->
-                searchYoutubeResources(q, listOf("video", "channel", "playlist")[which])
+                val type = listOf("video", "channel", "playlist")[which]
+                AlertDialog.Builder(this)
+                    .setTitle("ترتيب النتائج")
+                    .setItems(arrayOf("الأكثر صلة", "الأحدث", "الأعلى مشاهدة")) { _, orderIndex ->
+                        searchYoutubeResources(q, type, listOf("relevance", "date", "viewCount")[orderIndex])
+                    }
+                    .setNegativeButton("إلغاء", null)
+                    .show()
             }
             .setNegativeButton("إلغاء", null)
             .show()
     }
 
-    private fun searchYoutubeResources(query: String, type: String) {
+    private fun searchYoutubeResources(query: String, type: String, order: String = "relevance") {
         if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
             showNotice("البحث", "مفتاح YouTube Data API غير مضاف إلى إعدادات البناء.")
             return
@@ -484,7 +491,7 @@ class MainActivity : Activity() {
         contentArea.addView(wrapScroll(page))
         miniBar.visibility = if (currentVideo != null) View.VISIBLE else View.GONE
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val endpoint = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=$type&maxResults=25&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}"
+        val endpoint = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=$type&order=$order&maxResults=25&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}"
         val ticket = ++requestNumber
         executor.execute {
             try {
