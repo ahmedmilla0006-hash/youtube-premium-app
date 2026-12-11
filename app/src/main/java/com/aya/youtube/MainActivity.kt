@@ -357,7 +357,8 @@ class MainActivity : Activity() {
                                     snippet.optString("channelTitle", entry.value.second),
                                     "",
                                     snippet.optString("publishedAt").take(10),
-                                    thumb
+                                    thumb,
+                                    snippet.optString("videoOwnerChannelId")
                                 ))
                             }
                         } catch (_: Exception) {
@@ -607,7 +608,8 @@ class MainActivity : Activity() {
                             snippet.optString("channelTitle", "YouTube"),
                             "",
                             snippet.optString("publishedAt").take(10),
-                            thumb
+                            thumb,
+                            snippet.optString("channelId")
                         ))
                     }
                 }
@@ -821,7 +823,32 @@ class MainActivity : Activity() {
             maxLines = 1
         })
         details.addView(textColumn, LinearLayout.LayoutParams(0, -2, 1f))
-        details.addView(label("⋮", 20f, muted).apply { gravity = Gravity.TOP })
+        details.addView(label("⋮", 20f, muted).apply {
+            gravity = Gravity.TOP
+            setPadding(dp(10), 0, dp(6), 0)
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(video.title)
+                    .setItems(arrayOf("مشاهدة لاحقاً", "إضافة إلى قائمة تشغيل", "مشاركة", "فتح القناة")) { _, which ->
+                        when (which) {
+                            0 -> {
+                                val saved = toggleWatchLater(video)
+                                showNotice(if (saved) "أُضيف إلى المشاهدة لاحقاً" else "أُزيل من المشاهدة لاحقاً", video.title)
+                            }
+                            1 -> showPlaylistPicker(video)
+                            2 -> {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, "https://www.youtube.com/watch?v=${video.id}")
+                                }
+                                startActivity(Intent.createChooser(send, "مشاركة الفيديو"))
+                            }
+                            3 -> openChannel(video.channelId, video.channel)
+                        }
+                    }
+                    .show()
+            }
+        })
         card.addView(details)
         card.setOnClickListener { openVideo(video) }
         image.setOnClickListener { openVideo(video) }
