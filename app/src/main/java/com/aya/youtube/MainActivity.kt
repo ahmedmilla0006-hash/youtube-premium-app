@@ -229,6 +229,9 @@ class MainActivity : Activity() {
         startupIcon?.let { navFrame.removeView(it) }
         startupIcon = null
         if (!show || isFinishing) return
+
+        // Show the app icon large first, then shrink it once while it travels
+        // along the bottom navigation bar. Keep the movement subtle afterward.
         val icon = ImageView(this).apply {
             setImageResource(R.mipmap.ic_launcher)
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -239,16 +242,23 @@ class MainActivity : Activity() {
             scaleY = 1.8f
         }
         startupIcon = icon
-        navFrame.addView(icon, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.START))
+        navFrame.addView(
+            icon,
+            FrameLayout.LayoutParams(dp(22), dp(22), Gravity.TOP or Gravity.START)
+        )
+
         navFrame.post {
+            if (startupIcon !== icon || !icon.isAttachedToWindow) return@post
             val maxX = (navFrame.width - dp(40)).coerceAtLeast(0).toFloat()
             startupAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 1350L
+                duration = 2600L
                 repeatCount = android.animation.ValueAnimator.INFINITE
                 repeatMode = android.animation.ValueAnimator.REVERSE
                 addUpdateListener { animator ->
                     val progress = animator.animatedValue as Float
-                    val scale = 1.8f - (0.8f * progress)
+                    // Shrink only during the opening part; never grow back.
+                    val shrinkProgress = (progress / 0.28f).coerceIn(0f, 1f)
+                    val scale = 1.8f - (0.8f * shrinkProgress)
                     icon.scaleX = scale
                     icon.scaleY = scale
                     icon.translationX = maxX * progress
