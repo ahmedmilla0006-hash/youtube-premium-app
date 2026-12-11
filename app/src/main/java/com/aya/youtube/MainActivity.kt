@@ -1,6 +1,7 @@
 package com.ypremium.app
 
 import android.app.Activity
+import android.content.Intent
 import android.os.CancellationSignal
 import androidx.credentials.CredentialManager
 import androidx.credentials.CredentialManagerCallback
@@ -11,6 +12,9 @@ import androidx.credentials.exceptions.GetCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
@@ -59,6 +63,12 @@ class MainActivity : Activity() {
     private val credentialManager by lazy { CredentialManager.create(this) }
     private val mainExecutor = java.util.concurrent.Executor { command -> runOnUiThread(command) }
     private val webClientId = "613363252350-7omn91ocjhsb0gtrpli9972as6trnpc4.apps.googleusercontent.com"
+    private val youtubeReadonlyScope = Scope("https://www.googleapis.com/auth/youtube.readonly")
+    private val authorizationClient by lazy { Identity.getAuthorizationClient(this) }
+    private var youtubeAccessToken: String? = null
+    private var subscriptionsStatus: TextView? = null
+    private var subscriptionsList: LinearLayout? = null
+    private val youtubeAuthorizationRequestCode = 7401
 
     private lateinit var root: LinearLayout
     private lateinit var contentArea: FrameLayout
@@ -239,7 +249,7 @@ class MainActivity : Activity() {
         when (tab) {
             "الرئيسية" -> showHome()
             "Shorts" -> showShorts()
-            "الاشتراكات" -> showNotice("الاشتراكات", "ستظهر اشتراكاتك بعد ربط الحساب، مع مراعاة ما تسمح به واجهات YouTube الرسمية.")
+            "الاشتراكات" -> showSubscriptionsPage()
             else -> showAccountPage()
         }
         if (currentVideo != null && !playerExpanded) miniBar.visibility = View.VISIBLE
@@ -772,7 +782,7 @@ class MainActivity : Activity() {
         contentArea.removeAllViews()
         when (currentTab) {
             "Shorts" -> showShorts()
-            "الاشتراكات" -> showNotice("الاشتراكات", "ستظهر قنواتك هنا بعد إضافة تسجيل الدخول الرسمي.")
+            "الاشتراكات" -> showSubscriptionsPage()
             "أنت" -> showNotice("أنت", "المكتبة وسجل المشاهدة سيُضافان بعد ربط الحساب.")
             else -> showHome()
         }
@@ -797,6 +807,184 @@ class MainActivity : Activity() {
         miniBar.visibility = View.GONE
         playerExpanded = false
         showHome()
+    }
+
+    private fun showSubscriptionsPage() {
+        val page = newFeedPage()
+        addSectionTitle(page, "اشتراكاتك على YouTube")
+        subscriptionsStatus = label(
+            "لإظهار القنوات التي اشتركت بها، امنح التطبيق إذن قراءة الاشتراكات من حساب YouTube.",
+            13f, muted
+        ).apply { setPadding(dp(16), dp(8), dp(16), dp(14)) }
+        page.addView(subscriptionsStatus)
+        val refresh = label(
+            if (youtubeAccessToken.isNullOrBlank()) "ربط حساب YouTube وعرض الاشتراكات" else "تحديث الاشتراكات",
+            14f, Color.BLACK, true
+        ).apply {
+            gravity = Gravity.CENTER
+            background = rounded(white, 24f)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setOnClickListener {
+                val token = youtubeAccessToken
+                if (token.isNullOrBlank()) requestYoutubeAuthorization()
+                else loadYoutubeSubscriptions(token)
+            }
+        }
+        page.addView(refresh, LinearLayout.LayoutParams(-1, dp(48)).apply {
+            setMargins(dp(14), 0, dp(14), dp(12))
+        })
+        subscriptionsList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(16))
+        }
+        page.addView(subscriptionsList)
+        contentArea.removeAllViews()
+        contentArea.addView(wrapScroll(page))
+        if (currentVideo != null && !playerExpanded) miniBar.visibility = View.VISIBLE
+        youtubeAccessToken?.let { loadYoutubeSubscriptions(it) }
+    }
+
+    private fun requestYoutubeAuthorization() {
+        subscriptionsStatus?.text = "بانتظار موافقتك على صلاحية قراءة اشتراكات YouTube…"
+        val request = AuthorizationRequest.builder()
+            .setRequestedScopes(listOf(youtubeReadonlyScope))
+            .build()
+        authorizationClient.authorize(request)
+            .addOnSuccessListener { result ->
+                if (result.hasResolution()) {
+                    try {
+                        startIntentSenderForResult(
+                            result.pendingIntent!!.intentSender,
+                            youtubeAuthorizationRequestCode,
+                            null, 0, 0, 0
+                        )
+                    } catch (_: android.content.IntentSender.SendIntentException) {
+                        subscriptionsStatus?.text = "تعذر فتح نافذة إذن YouTube. حاول مرة أخرى."
+                    }
+                } else {
+                    val token = result.accessToken
+                    if (token.isNullOrBlank()) {
+                        subscriptionsStatus?.text = "لم يصل رمز الوصول من Google. حاول منح الإذن مجدداً."
+                    } else {
+                        youtubeAccessToken = token
+                        loadYoutubeSubscriptions(token)
+                    }
+                }
+            }
+            .addOnFailureListener {
+                subscriptionsStatus?.text =
+                    "تعذر طلب صلاحية YouTube. تحقق من إعداد OAuth واتصال الإنترنت ثم حاول مجدداً."
+            }
+    }
+
+    private fun loadYoutubeSubscriptions(accessToken: String) {
+        subscriptionsStatus?.text = "جارٍ تحميل اشتراكات قنواتك…"
+        subscriptionsList?.removeAllViews()
+        executor.execute {
+            var connection: HttpURLConnection? = null
+            val subscriptions = ArrayList<JSONObject>()
+            var errorMessage: String? = null
+            var pageToken: String? = null
+            var pageCount = 0
+            try {
+                do {
+                    val query = buildString {
+                        append("https://www.googleapis.com/youtube/v3/subscriptions")
+                        append("?part=snippet,contentDetails&mine=true&maxResults=50")
+                        if (!pageToken.isNullOrBlank()) {
+                            append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"))
+                        }
+                    }
+                    connection = URL(query).openConnection() as HttpURLConnection
+                    connection.connectTimeout = 12000
+                    connection.readTimeout = 15000
+                    connection.setRequestProperty("Accept", "application/json")
+                    connection.setRequestProperty("Authorization", "Bearer $accessToken")
+                    val code = connection.responseCode
+                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                    val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: "{}")
+                    if (code !in 200..299) {
+                        val apiMessage = json.optJSONObject("error")?.optString("message").orEmpty()
+                        errorMessage = when (code) {
+                            401 -> "انتهت صلاحية إذن YouTube. اضغط زر الربط مرة أخرى."
+                            403 -> "رفض YouTube الطلب. تحقق من تفعيل YouTube Data API ومن صلاحية الحساب. $apiMessage"
+                            else -> "تعذر جلب الاشتراكات (HTTP $code). $apiMessage"
+                        }
+                        break
+                    }
+                    val items = json.optJSONArray("items")
+                    if (items != null) {
+                        for (i in 0 until items.length()) {
+                            items.optJSONObject(i)?.let { subscriptions.add(it) }
+                        }
+                    }
+                    pageToken = json.optString("nextPageToken").takeIf { it.isNotBlank() && it != "null" }
+                    pageCount++
+                } while (pageToken != null && pageCount < 20)
+            } catch (_: Exception) {
+                errorMessage = "تعذر الاتصال بـ YouTube. تحقق من الإنترنت ثم حاول التحديث."
+            } finally {
+                connection?.disconnect()
+            }
+
+            runOnUiThread {
+                if (isFinishing || youtubeAccessToken != accessToken) return@runOnUiThread
+                val status = subscriptionsStatus ?: return@runOnUiThread
+                val list = subscriptionsList ?: return@runOnUiThread
+                if (errorMessage != null) {
+                    status.text = errorMessage
+                    if (errorMessage!!.contains("انتهت صلاحية")) youtubeAccessToken = null
+                    return@runOnUiThread
+                }
+                list.removeAllViews()
+                if (subscriptions.isEmpty()) {
+                    status.text = "لم يعثر YouTube على اشتراكات ظاهرة لهذا الحساب."
+                } else {
+                    status.text = "تم تحميل ${subscriptions.size} اشتراكاً من حسابك."
+                    subscriptions.forEach { item ->
+                        val snippet = item.optJSONObject("snippet") ?: return@forEach
+                        val title = snippet.optString("title", "قناة YouTube")
+                        val channelId = snippet.optString("resourceId")
+                            .let { JSONObject(it).optString("channelId") }
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.VERTICAL
+                            setPadding(dp(12), dp(12), dp(12), dp(12))
+                            background = rounded(panel, 12f)
+                        }
+                        row.addView(label(title, 15f, white, true))
+                        if (channelId.isNotBlank() && channelId != "null") {
+                            row.addView(label(channelId, 11f, muted).apply {
+                                setPadding(0, dp(4), 0, 0)
+                            })
+                        }
+                        list.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                            bottomMargin = dp(8)
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != youtubeAuthorizationRequestCode) return
+        if (resultCode != RESULT_OK || data == null) {
+            subscriptionsStatus?.text = "لم تمنح إذن قراءة اشتراكات YouTube."
+            return
+        }
+        try {
+            val result = authorizationClient.getAuthorizationResultFromIntent(data)
+            val token = result.accessToken
+            if (token.isNullOrBlank()) {
+                subscriptionsStatus?.text = "لم يصل رمز الوصول من Google. حاول مرة أخرى."
+            } else {
+                youtubeAccessToken = token
+                loadYoutubeSubscriptions(token)
+            }
+        } catch (_: Exception) {
+            subscriptionsStatus?.text = "تعذر إكمال تفويض YouTube. حاول مرة أخرى."
+        }
     }
 
     private fun showAccountPage() {
