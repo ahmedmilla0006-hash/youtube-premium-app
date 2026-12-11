@@ -132,7 +132,7 @@ class MainActivity : Activity() {
             setPadding(dp(4), 0, 0, 0)
         })
         top.addView(brand, LinearLayout.LayoutParams(0, dp(42), 1f))
-        top.addView(topAction("▣") { showNotice("الإشعارات", "ستُفعّل الإشعارات عند إضافة ربط الحساب.") })
+        top.addView(topAction("▣") { selectTab("الاشتراكات") })
         top.addView(topAction("⌕") { searchBox.requestFocus() })
         top.addView(topAction("●") { selectTab("أنت") })
         root.addView(top)
@@ -1156,6 +1156,7 @@ class MainActivity : Activity() {
     private fun loadEmbeddedVideo(videoId: String) {
         val autoplayEnabled = getSharedPreferences("ypremium_settings", MODE_PRIVATE).getBoolean("autoplay", true)
         val autoplayFlag = if (autoplayEnabled) 1 else 0
+        val captionsFlag = if (getSharedPreferences("ypremium_settings", MODE_PRIVATE).getBoolean("captions", false)) 1 else 0
         val readyAction = if (autoplayEnabled) "e.target.playVideo();" else ""
         val html = """
             <!doctype html><html><head>
@@ -1172,7 +1173,7 @@ class MainActivity : Activity() {
             function onYouTubeIframeAPIReady(){
               player=new YT.Player('player',{
                 width:'100%',height:'100%',videoId:'$videoId',
-                playerVars:{playsinline:1,controls:1,rel:0,iv_load_policy:3,autoplay:$autoplayFlag,origin:'https://ahmedmilla0006-hash.github.io'},
+                playerVars:{playsinline:1,controls:1,rel:0,iv_load_policy:3,cc_load_policy:$captionsFlag,autoplay:$autoplayFlag,origin:'https://ahmedmilla0006-hash.github.io'},
                 events:{onReady:function(e){$readyAction},
                 onError:function(e){document.title='YT_ERROR_'+e.data;}}
               });
@@ -1628,7 +1629,17 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("autoplay", checked).apply() }
         })
         page.addView(row)
-        page.addView(label("الجودة والترجمة والتحكم المتقدم تُدار من مشغل YouTube الرسمي داخل الفيديو؛ لا يفرض التطبيق خيارات غير مدعومة.", 13f, muted).apply {
+        val captionsRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        captionsRow.addView(label("إظهار الترجمة تلقائياً", 15f, white), LinearLayout.LayoutParams(0, -2, 1f))
+        captionsRow.addView(android.widget.Switch(this).apply {
+            isChecked = prefs.getBoolean("captions", false)
+            setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("captions", checked).apply() }
+        })
+        page.addView(captionsRow)
+        page.addView(label("الجودة والسرعة واختيار مسار الترجمة تُدار من مشغل YouTube الرسمي. إعداد الترجمة هنا يطلب إظهارها تلقائياً عند توفرها، وقد لا تتوفر لكل فيديو.", 13f, muted).apply {
             setPadding(0, dp(14), 0, dp(18))
         })
         contentArea.removeAllViews()
