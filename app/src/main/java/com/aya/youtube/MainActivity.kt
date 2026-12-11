@@ -1,4 +1,4 @@
-package com.aya.youtube
+package com.ypremium.app
 
 import android.app.Activity
 import android.graphics.BitmapFactory
