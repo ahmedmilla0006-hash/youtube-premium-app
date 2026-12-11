@@ -21,7 +21,6 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private val bg = Color.rgb(15,15,15)
-    private val panel = Color.rgb( thirty(), thirty(), thirty())
     private val white = Color.WHITE
     private val muted = Color.LTGRAY
     private val executor = Executors.newFixedThreadPool(4)
@@ -31,9 +30,6 @@ class MainActivity : Activity() {
     private lateinit var search: EditText
     private lateinit var web: WebView
     private var currentTab = "الرئيسية"
-
-    private fun thirty() =  thirtyValue
-    private val thirtyValue = 35
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
