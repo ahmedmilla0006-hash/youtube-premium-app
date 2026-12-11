@@ -260,17 +260,152 @@ class MainActivity : Activity() {
         updateNavigation()
         val page = newFeedPage()
         addCategoryChips(page)
-        addSectionTitle(page, "مقترحة لك")
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
+        val token = youtubeAccessToken
+        if (!token.isNullOrBlank()) {
+            addSectionTitle(page, "مقترحة من قنوات اشتراكك")
+            addInfoCard(page, "جارٍ اختيار أحدث الفيديوهات من القنوات التي تتابعها…")
+            loadSubscribedFeed(token, page)
+            return
+        }
+        addSectionTitle(page, "مقترحة لك")
+        val connect = label("اربط YouTube لاقتراح فيديوهات من اشتراكاتك", 14f, Color.BLACK, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(white, 24f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setOnClickListener { requestYoutubeAuthorization() }
+        }
+        page.addView(connect, LinearLayout.LayoutParams(-1, dp(48)).apply {
+            setMargins(dp(14), 0, dp(14), dp(10))
+        })
         if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
-            addInfoCard(page, "يلزم إعداد مفتاح YouTube Data API لعرض الفيديوهات.")
+            addInfoCard(page, "يلزم إعداد مفتاح YouTube Data API لعرض الفيديوهات العامة.")
             return
         }
         loadVideoList(
             "https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&chart=mostPopular&regionCode=TR&maxResults=20&key=${BuildConfig.YOUTUBE_API_KEY}",
             page
         )
+    }
+
+    private fun loadSubscribedFeed(accessToken: String, page: LinearLayout) {
+        val ticket = ++requestNumber
+        executor.execute {
+            try {
+                val channelIds = LinkedHashSet<String>()
+                var pageToken: String? = null
+                var pages = 0
+                do {
+                    val url = buildString {
+                        append("https://www.googleapis.com/youtube/v3/subscriptions?part=snippet&mine=true&maxResults=50")
+                        if (!pageToken.isNullOrBlank()) append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"))
+                    }
+                    val json = fetchYoutubeJson(url, accessToken)
+                    val items = json.optJSONArray("items")
+                    if (items != null) for (i in 0 until items.length()) {
+                        val id = items.optJSONObject(i)?.optJSONObject("snippet")
+                            ?.optJSONObject("resourceId")?.optString("channelId").orEmpty()
+                        if (id.isNotBlank() && id != "null") channelIds.add(id)
+                    }
+                    pageToken = json.optString("nextPageToken").takeIf { it.isNotBlank() && it != "null" }
+                    pages++
+                } while (pageToken != null && pages < 5)
+
+                if (channelIds.isEmpty()) throw IllegalStateException("No subscribed channels")
+                val uploadsByChannel = LinkedHashMap<String, Pair<String, String>>()
+                channelIds.toList().chunked(50).forEach { group ->
+                    val url = "https://www.googleapis.com/youtube/v3/channels?part=contentDetails,snippet&id=" +
+                        URLEncoder.encode(group.joinToString(","), "UTF-8")
+                    val json = fetchYoutubeJson(url, accessToken)
+                    val items = json.optJSONArray("items") ?: return@forEach
+                    for (i in 0 until items.length()) {
+                        val item = items.optJSONObject(i) ?: continue
+                        val id = item.optString("id")
+                        val uploads = item.optJSONObject("contentDetails")
+                            ?.optJSONObject("relatedPlaylists")?.optString("uploads").orEmpty()
+                        val title = item.optJSONObject("snippet")?.optString("title").orEmpty()
+                        if (id.isNotBlank() && uploads.isNotBlank()) uploadsByChannel[id] = Pair(uploads, title)
+                    }
+                }
+
+                val videos = java.util.Collections.synchronizedList(ArrayList<VideoItem>())
+                val playlists = uploadsByChannel.entries.toList()
+                val latch = java.util.concurrent.CountDownLatch(playlists.size)
+                playlists.forEach { entry ->
+                    executor.execute {
+                        try {
+                            val url = "https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&playlistId=" +
+                                URLEncoder.encode(entry.value.first, "UTF-8") + "&maxResults=4"
+                            val json = fetchYoutubeJson(url, accessToken)
+                            val items = json.optJSONArray("items")
+                            if (items != null) for (i in 0 until items.length()) {
+                                val snippet = items.optJSONObject(i)?.optJSONObject("snippet") ?: continue
+                                val videoId = snippet.optJSONObject("resourceId")?.optString("videoId").orEmpty()
+                                if (videoId.isBlank() || videoId == "null") continue
+                                val thumbs = snippet.optJSONObject("thumbnails")
+                                val thumb = thumbs?.optJSONObject("high")?.optString("url")
+                                    ?: thumbs?.optJSONObject("medium")?.optString("url")
+                                    ?: thumbs?.optJSONObject("default")?.optString("url").orEmpty()
+                                videos.add(VideoItem(
+                                    videoId,
+                                    snippet.optString("title", "فيديو"),
+                                    snippet.optString("channelTitle", entry.value.second),
+                                    "",
+                                    snippet.optString("publishedAt").take(10),
+                                    thumb
+                                ))
+                            }
+                        } catch (_: Exception) {
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+                }
+                latch.await(45, java.util.concurrent.TimeUnit.SECONDS)
+                val ordered = synchronized(videos) {
+                    videos.distinctBy { it.id }.sortedByDescending { it.age }.take(30)
+                }
+                runOnUiThread {
+                    if (ticket != requestNumber || isFinishing || currentTab != "الرئيسية") return@runOnUiThread
+                    if (youtubeAccessToken != accessToken) return@runOnUiThread
+                    page.removeViews(2, (page.childCount - 2).coerceAtLeast(0))
+                    if (ordered.isEmpty()) {
+                        addInfoCard(page, "لم نعثر على فيديوهات حديثة من قنوات اشتراكك.")
+                    } else {
+                        addInfoCard(page, "أحدث الفيديوهات من ${channelIds.size} قناة تتابعها.")
+                        ordered.forEach { addVideoCard(page, it) }
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (ticket == requestNumber && !isFinishing && currentTab == "الرئيسية") {
+                        if (e.message.orEmpty().contains("HTTP 401")) youtubeAccessToken = null
+                        addInfoCard(page, "تعذر إعداد المقترحات من اشتراكاتك. افتح «الاشتراكات» وأعد ربط YouTube.")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun fetchYoutubeJson(endpoint: String, accessToken: String): JSONObject {
+        val connection = URL(endpoint).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 12000
+            connection.readTimeout = 15000
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("Authorization", "Bearer $accessToken")
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: "{}")
+            if (code !in 200..299) {
+                val message = json.optJSONObject("error")?.optString("message").orEmpty()
+                throw IllegalStateException("YouTube API HTTP $code: $message")
+            }
+            return json
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun newFeedPage() = LinearLayout(this).apply {
@@ -868,6 +1003,7 @@ class MainActivity : Activity() {
                     } else {
                         youtubeAccessToken = token
                         loadYoutubeSubscriptions(token)
+                        if (currentTab == "الرئيسية") showHome()
                     }
                 }
             }
@@ -980,6 +1116,7 @@ class MainActivity : Activity() {
             } else {
                 youtubeAccessToken = token
                 loadYoutubeSubscriptions(token)
+                if (currentTab == "الرئيسية") showHome()
             }
         } catch (_: Exception) {
             subscriptionsStatus?.text = "تعذر إكمال تفويض YouTube. حاول مرة أخرى."
@@ -1008,6 +1145,7 @@ class MainActivity : Activity() {
                 if (email.isNullOrBlank()) startGoogleSignIn()
                 else {
                     prefs.edit().clear().apply()
+                    youtubeAccessToken = null
                     showAccountPage()
                 }
             }
