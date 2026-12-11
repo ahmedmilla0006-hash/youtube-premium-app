@@ -802,17 +802,36 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(8), dp(5), dp(8), dp(10))
         }
-        listOf("♡  إعجاب", "↗  مشاركة", "▣  حفظ").forEach { text ->
-            actions.addView(label(text, 12f, white, true).apply {
-                gravity = Gravity.CENTER
-                background = rounded(chip, 22f)
-                setPadding(dp(12), dp(10), dp(12), dp(10))
+        val actionItems = listOf(
+            label("♡ إعجاب", 12f, white, true).apply {
+                gravity = Gravity.CENTER; background = rounded(chip, 22f)
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                setOnClickListener { showNotice("الإعجاب", "يتطلب صلاحية YouTube إضافية وموافقة Google؛ لم نسجل إعجاباً وهمياً.") }
+            },
+            label("↗ مشاركة", 12f, white, true).apply {
+                gravity = Gravity.CENTER; background = rounded(chip, 22f)
+                setPadding(dp(8), dp(10), dp(8), dp(10))
                 setOnClickListener {
-                    showNotice("قريباً", "هذه الوظيفة ستُفعّل في مرحلة الميزات بعد إكمال المشغل.")
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, "https://www.youtube.com/watch?v=${video.id}")
+                    }
+                    startActivity(Intent.createChooser(send, "مشاركة الفيديو"))
                 }
-            }, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
-                marginStart = dp(4)
-                marginEnd = dp(4)
+            },
+            label(if (isInWatchLater(video.id)) "✓ محفوظ" else "▣ لاحقاً", 12f, white, true).apply {
+                gravity = Gravity.CENTER; background = rounded(chip, 22f)
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                setOnClickListener {
+                    val saved = toggleWatchLater(video)
+                    text = if (saved) "✓ محفوظ" else "▣ لاحقاً"
+                    showNotice(if (saved) "أُضيف إلى المشاهدة لاحقاً" else "أُزيل من المشاهدة لاحقاً", video.title)
+                }
+            }
+        )
+        actionItems.forEach { action ->
+            actions.addView(action, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                marginStart = dp(4); marginEnd = dp(4)
             })
         }
         page.addView(actions)
