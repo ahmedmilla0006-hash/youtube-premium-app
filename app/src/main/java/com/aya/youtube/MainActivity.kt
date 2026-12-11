@@ -551,7 +551,6 @@ class MainActivity : Activity() {
         suggestionTicket++
         searchHandler.removeCallbacksAndMessages(null)
         suggestionsPanel.visibility = View.GONE
-        searchBox.clearFocus()
         searchYoutubeResources(q, "video")
     }
 
@@ -970,7 +969,6 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             background = rounded(0xFF454545.toInt(), 24f)
         }
-        details.addView(avatar, LinearLayout.LayoutParams(dp(39), dp(39)))
         val textColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         textColumn.addView(label(video.title, 14f, white, true).apply {
             maxLines = 2
