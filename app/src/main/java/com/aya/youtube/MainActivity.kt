@@ -214,7 +214,7 @@ class MainActivity : Activity() {
         val tabs = listOf(
             Triple("الرئيسية", "⌂", "الرئيسية"),
             Triple("Shorts", "▣", "Shorts"),
-            Triple("إنشاء", "+", "إنشاء"),
+            Triple("المكتبة", "▤", "المكتبة"),
             Triple("الاشتراكات", "▤", "الاشتراكات"),
             Triple("أنت", "◉", "أنت")
         )
@@ -223,8 +223,7 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setOnClickListener {
-                    if (key == "إنشاء") showNotice("إنشاء", "هذه الصفحة ستُضاف بعد إكمال الواجهة الأساسية.")
-                    else selectTab(key)
+                    selectTab(key)
                 }
             }
             item.addView(label(icon, if (key == currentTab) 23f else 21f, if (key == currentTab) white else 0xFFBBBBBB.toInt()).apply {
@@ -250,6 +249,7 @@ class MainActivity : Activity() {
             "الرئيسية" -> showHome()
             "Shorts" -> showShorts()
             "الاشتراكات" -> showSubscriptionsPage()
+            "المكتبة" -> showLibraryPage()
             else -> showAccountPage()
         }
         if (currentVideo != null && !playerExpanded) miniBar.visibility = View.VISIBLE
@@ -458,6 +458,7 @@ class MainActivity : Activity() {
     private fun searchVideos(query: String) {
         val q = query.trim()
         if (q.isEmpty()) return
+        rememberSearch(q)
         if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
             showNotice("البحث", "مفتاح YouTube Data API غير مضاف إلى إعدادات البناء.")
             return
@@ -578,6 +579,7 @@ class MainActivity : Activity() {
         shortsIndex = index
         val video = shortsVideos[index]
         currentVideo = video
+        rememberVideo(video)
         playerExpanded = true
         miniBar.visibility = View.GONE
         val host = shortsHost ?: return
