@@ -473,23 +473,28 @@ class MainActivity : Activity() {
         val q = query.trim()
         if (q.isEmpty()) return
         rememberSearch(q)
-        AlertDialog.Builder(this)
-            .setTitle("نوع نتائج البحث")
-            .setItems(arrayOf("فيديوهات", "قنوات", "قوائم تشغيل")) { _, which ->
-                val type = listOf("video", "channel", "playlist")[which]
-                AlertDialog.Builder(this)
-                    .setTitle("ترتيب النتائج")
-                    .setItems(arrayOf("الأكثر صلة", "الأحدث", "الأعلى مشاهدة")) { _, orderIndex ->
-                        searchYoutubeResources(q, type, listOf("relevance", "date", "viewCount")[orderIndex])
-                    }
-                    .setNegativeButton("إلغاء", null)
-                    .show()
-            }
-            .setNegativeButton("إلغاء", null)
-            .show()
+        val typeNames = arrayOf("فيديوهات", "قنوات", "قوائم تشغيل")
+        val orderNames = arrayOf("الأكثر صلة", "الأحدث", "الأعلى مشاهدة")
+        val durationNames = arrayOf("أي مدة", "أقل من 4 دقائق", "4 إلى 20 دقيقة", "أكثر من 20 دقيقة")
+        val dateNames = arrayOf("أي وقت", "آخر ساعة", "اليوم", "هذا الأسبوع", "هذا الشهر", "هذا العام")
+        var typeIndex = 0; var orderIndex = 0; var durationIndex = 0; var dateIndex = 0
+        val filters = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        fun addChoice(title: String, options: Array<String>, initial: Int, changed: (Int) -> Unit) {
+            val row = label("$title: ${options[initial]}  ▾", 15f, white).apply { setPadding(dp(8), dp(13), dp(8), dp(13)); setOnClickListener {
+                AlertDialog.Builder(this@MainActivity).setTitle(title).setSingleChoiceItems(options, initial) { dialog, which -> changed(which); text = "$title: ${options[which]}  ▾"; dialog.dismiss() }.show()
+            } }
+            filters.addView(row)
+        }
+        addChoice("نوع النتائج", typeNames, 0) { typeIndex = it }
+        addChoice("ترتيب النتائج", orderNames, 0) { orderIndex = it }
+        addChoice("مدة الفيديو", durationNames, 0) { durationIndex = it }
+        addChoice("تاريخ الرفع", dateNames, 0) { dateIndex = it }
+        AlertDialog.Builder(this).setTitle("بحث YouTube").setView(filters)
+            .setPositiveButton("بحث") { _, _ -> searchYoutubeResources(q, listOf("video", "channel", "playlist")[typeIndex], listOf("relevance", "date", "viewCount")[orderIndex], durationIndex, dateIndex) }
+            .setNegativeButton("إلغاء", null).show()
     }
 
-    private fun searchYoutubeResources(query: String, type: String, order: String = "relevance") {
+    private fun searchYoutubeResources(query: String, type: String, order: String = "relevance", durationIndex: Int = 0, dateIndex: Int = 0) {
         if (BuildConfig.YOUTUBE_API_KEY.isBlank()) {
             showNotice("البحث", "مفتاح YouTube Data API غير مضاف إلى إعدادات البناء.")
             return
@@ -501,7 +506,18 @@ class MainActivity : Activity() {
         contentArea.addView(wrapScroll(page))
         miniBar.visibility = if (currentVideo != null) View.VISIBLE else View.GONE
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val endpoint = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=$type&order=$order&maxResults=25&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}"
+        val duration = listOf("", "short", "medium", "long")[durationIndex.coerceIn(0, 3)]
+        val publishedAfter = when (dateIndex) {
+            1 -> java.time.Instant.now().minusSeconds(3600).toString()
+            2 -> java.time.Instant.now().minusSeconds(86400).toString()
+            3 -> java.time.Instant.now().minusSeconds(7 * 86400L).toString()
+            4 -> java.time.Instant.now().minusSeconds(30 * 86400L).toString()
+            5 -> java.time.Instant.now().minusSeconds(365 * 86400L).toString()
+            else -> ""
+        }
+        val filters = (if (duration.isNotBlank() && type == "video") "&videoDuration=$duration" else "") +
+            (if (publishedAfter.isNotBlank() && type == "video") "&publishedAfter=$publishedAfter" else "")
+        val endpoint = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=$type&order=$order&maxResults=25&q=$encoded&regionCode=TR$filters&key=${BuildConfig.YOUTUBE_API_KEY}"
         val ticket = ++requestNumber
         executor.execute {
             try {
