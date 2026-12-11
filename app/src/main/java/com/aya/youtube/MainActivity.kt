@@ -532,11 +532,21 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.BLACK)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = true
+            settings.mediaPlaybackRequiresUserGesture = false
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onReceivedTitle(view: WebView?, title: String?) {
+                    super.onReceivedTitle(view, title)
+                    if (title != null && title.startsWith("YT_ERROR_")) {
+                        val code = title.removePrefix("YT_ERROR_")
+                        runOnUiThread {
+                            showNotice("تعذر تشغيل الفيديو", "مشغل YouTube أعاد رمز الخطأ $code. قد يكون الفيديو غير قابل للتضمين أو أن YouTube رفض تعريف التطبيق.")
+                        }
+                    }
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                     if (request?.isForMainFrame == true) {
@@ -555,6 +565,7 @@ class MainActivity : Activity() {
         val html = """
             <!doctype html><html><head>
             <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+            <meta name="referrer" content="origin">
             <style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden}
             #player{position:absolute;inset:0;width:100%;height:100%}</style>
             </head><body><div id="player"></div>
@@ -566,15 +577,15 @@ class MainActivity : Activity() {
             function onYouTubeIframeAPIReady(){
               player=new YT.Player('player',{
                 width:'100%',height:'100%',videoId:'$videoId',
-                playerVars:{playsinline:1,controls:1,rel:0,iv_load_policy:3,origin:'https://www.youtube.com'},
-                events:{onReady:function(e){e.target.cueVideoById('$videoId');},
+                playerVars:{playsinline:1,controls:1,rel:0,iv_load_policy:3,autoplay:1,origin:'https://ahmedmilla0006-hash.github.io'},
+                events:{onReady:function(e){e.target.playVideo();},
                 onError:function(e){document.title='YT_ERROR_'+e.data;}}
               });
             }
             </script></body></html>
         """.trimIndent()
-        // A YouTube HTTPS base URL supplies the embedded player with a valid web origin.
-        playerWeb?.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "UTF-8", null)
+        // Use the app HTTPS origin as the embedded player's client identity.
+        playerWeb?.loadDataWithBaseURL("https://ahmedmilla0006-hash.github.io/", html, "text/html", "UTF-8", null)
     }
 
     private fun movePlayerTo(host: FrameLayout?) {
