@@ -112,7 +112,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = Color.BLACK
+        // Keep Android's status bar and system navigation buttons visible.
+        // The app content must be laid out strictly between these system bars.
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         CookieManager.getInstance().setAcceptCookie(true)
         buildAppShell()
         showStartupProgress(true)
@@ -140,6 +143,7 @@ class MainActivity : Activity() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bg)
+            fitsSystemWindows = true
         }
 
         topBar = LinearLayout(this).apply {
@@ -259,10 +263,16 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setBackgroundColor(Color.BLACK)
-            setPadding(dp(3), dp(3), dp(3), dp(24))
+            // Android's own navigation buttons remain below the app; do not
+            // reserve their height a second time inside this navigation bar.
+            setPadding(dp(3), dp(2), dp(3), dp(2))
         }
-        navFrame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK); addView(nav, FrameLayout.LayoutParams(-1, -1)) }
-        root.addView(navFrame, LinearLayout.LayoutParams(-1, dp(84)))
+        navFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            isClickable = false
+            addView(nav, FrameLayout.LayoutParams(-1, -1))
+        }
+        root.addView(navFrame, LinearLayout.LayoutParams(-1, dp(60)))
         setContentView(root)
         updateNavigation()
     }
@@ -291,9 +301,25 @@ class MainActivity : Activity() {
     }
 
     private fun topAction(symbol: String, action: () -> Unit): TextView =
-        label(symbol, 21f, white).apply {
+        label(symbol, 23f, white, true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(10), 0, dp(10), 0)
+            // A fixed 48dp touch target prevents the search icon from becoming
+            // a tiny glyph-sized target on different screen densities.
+            minWidth = dp(48)
+            minHeight = dp(48)
+            isClickable = true
+            isFocusable = true
+            background = android.util.TypedValue().let {
+                val out = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, out, true)
+                if (out.resourceId != 0) getDrawable(out.resourceId) else rounded(chip, 24f)
+            }
+            contentDescription = when (symbol) {
+                "⌕" -> "بحث"
+                "▣" -> "البث إلى التلفزيون"
+                "♧" -> "الإشعارات"
+                else -> "الحساب"
+            }
             setOnClickListener { action() }
         }
 
