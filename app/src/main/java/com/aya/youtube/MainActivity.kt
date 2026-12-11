@@ -1369,27 +1369,8 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.BLACK)
             addView(web, FrameLayout.LayoutParams(-1, -1))
         }
-        val playerModeTest = label("تجربة صفحة YouTube الأصلية داخل التطبيق", 12f, white, true).apply {
-            gravity = Gravity.CENTER
-            background = rounded(chip, 20f)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            setOnClickListener {
-                val webView = playerWeb
-                if (webView == null) return@setOnClickListener
-                if (usingWatchPageTest) {
-                    usingWatchPageTest = false
-                    text = "تجربة صفحة YouTube الأصلية داخل التطبيق"
-                    loadEmbeddedVideo(video.id)
-                } else {
-                    usingWatchPageTest = true
-                    text = "العودة إلى المشغل المضمن"
-                    webView.loadUrl("https://www.youtube.com/watch?v=${video.id}")
-                }
-            }
-        }
-        page.addView(playerModeTest, LinearLayout.LayoutParams(-1, -2).apply {
-            setMargins(dp(14), dp(4), dp(14), dp(10))
-        })
+        // Use YouTube's original watch page as the default in-app player.
+        usingWatchPageTest = true
         page.addView(playerFrame, LinearLayout.LayoutParams(-1, dp(224)))
         page.addView(label(video.title, 17f, white, true).apply {
             setPadding(dp(14), dp(12), dp(14), dp(4))
@@ -1486,7 +1467,7 @@ class MainActivity : Activity() {
         else commentsBox.addView(label("اربط حساب YouTube لعرض التعليقات وكتابتها.", 12f, muted))
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
-        loadEmbeddedVideo(video.id)
+        web.loadUrl("https://www.youtube.com/watch?v=${video.id}")
     }
 
     private fun ensurePlayer(): WebView {
