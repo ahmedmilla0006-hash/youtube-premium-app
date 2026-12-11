@@ -1,6 +1,7 @@
 package com.ypremium.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.CancellationSignal
 import androidx.credentials.CredentialManager
@@ -874,6 +875,73 @@ class MainActivity : Activity() {
         }
     }
 
+
+    private fun showPlaylistPicker(video: VideoItem) {
+        if (youtubeAccessToken.isNullOrBlank()) { requestYoutubeAuthorization(); return }
+        executor.execute {
+            try {
+                val (code, json) = youtubeApiCall("playlists?part=snippet&mine=true&maxResults=50")
+                val choices = mutableListOf<Pair<String, String>>()
+                val items = json.optJSONArray("items")
+                if (code in 200..299 && items != null) for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    choices.add(item.optString("id") to item.optJSONObject("snippet")?.optString("title").orEmpty())
+                }
+                runOnUiThread {
+                    if (code !in 200..299) {
+                        showNotice("قوائم التشغيل", json.optJSONObject("error")?.optString("message") ?: "تعذر تحميل القوائم.")
+                        return@runOnUiThread
+                    }
+                    val labels = choices.map { it.second }.toMutableList().apply { add("＋ إنشاء قائمة جديدة") }
+                    AlertDialog.Builder(this)
+                        .setTitle("إضافة إلى قائمة تشغيل")
+                        .setItems(labels.toTypedArray()) { _, which ->
+                            if (which == choices.size) promptCreatePlaylist(video)
+                            else addVideoToPlaylist(video.id, choices[which].first)
+                        }.setNegativeButton("إلغاء", null).show()
+                }
+            } catch (e: Exception) { runOnUiThread { showNotice("قوائم التشغيل", e.message ?: "تعذر الاتصال") } }
+        }
+    }
+
+    private fun promptCreatePlaylist(video: VideoItem) {
+        val input = EditText(this).apply { hint = "اسم قائمة التشغيل"; setTextColor(white) }
+        AlertDialog.Builder(this).setTitle("إنشاء قائمة تشغيل")
+            .setView(input).setNegativeButton("إلغاء", null)
+            .setPositiveButton("إنشاء وإضافة") { _, _ ->
+                val title = input.text.toString().trim()
+                if (title.isNotBlank()) createPlaylist(title, video.id)
+            }.show()
+    }
+
+    private fun createPlaylist(title: String, videoId: String) {
+        executor.execute {
+            try {
+                val body = JSONObject().put("snippet", JSONObject().put("title", title))
+                    .put("status", JSONObject().put("privacyStatus", "private"))
+                val (code, json) = youtubeApiCall("playlists?part=snippet,status", "POST", body)
+                val playlistId = json.optString("id")
+                if (code in 200..299 && playlistId.isNotBlank()) addVideoToPlaylist(videoId, playlistId)
+                else runOnUiThread { showNotice("إنشاء قائمة", json.optJSONObject("error")?.optString("message") ?: "HTTP $code") }
+            } catch (e: Exception) { runOnUiThread { showNotice("إنشاء قائمة", e.message ?: "تعذر الاتصال") } }
+        }
+    }
+
+    private fun addVideoToPlaylist(videoId: String, playlistId: String) {
+        executor.execute {
+            try {
+                val body = JSONObject().put("snippet", JSONObject()
+                    .put("playlistId", playlistId)
+                    .put("resourceId", JSONObject().put("kind", "youtube#video").put("videoId", videoId)))
+                val (code, json) = youtubeApiCall("playlistItems?part=snippet", "POST", body)
+                runOnUiThread {
+                    showNotice(if (code in 200..299) "أُضيف إلى قائمة التشغيل" else "تعذرت الإضافة",
+                        if (code in 200..299) "تم حفظ الفيديو في حساب YouTube." else json.optJSONObject("error")?.optString("message") ?: "HTTP $code")
+                }
+            } catch (e: Exception) { runOnUiThread { showNotice("قوائم التشغيل", e.message ?: "تعذر الاتصال") } }
+        }
+    }
+
     private fun openVideo(video: VideoItem) {
         currentVideo = video
         playerExpanded = true
@@ -933,6 +1001,10 @@ class MainActivity : Activity() {
                 marginStart = dp(4); marginEnd = dp(4)
             })
         }
+        page.addView(label("＋ إضافة إلى قائمة تشغيل", 13f, white, true).apply {
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setOnClickListener { showPlaylistPicker(video) }
+        })
         page.addView(actions)
         val channelRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
