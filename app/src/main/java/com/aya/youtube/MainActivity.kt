@@ -259,8 +259,8 @@ class MainActivity : Activity() {
                     // Shrink only during the opening part; never grow back.
                     val shrinkProgress = (progress / 0.28f).coerceIn(0f, 1f)
                     val scale = 1.8f - (0.8f * shrinkProgress)
-                    icon.scaleX = scale
-                    icon.scaleY = scale
+                    icon.scaleX = minOf(icon.scaleX, scale)
+                    icon.scaleY = minOf(icon.scaleY, scale)
                     icon.translationX = maxX * progress
                 }
                 start()
