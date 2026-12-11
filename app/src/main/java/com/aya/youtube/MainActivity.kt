@@ -346,58 +346,45 @@ class MainActivity : Activity() {
         executor.execute {
             var connection: HttpURLConnection? = null
             try {
+                // Use the search response's snippet data directly. A second videos.list
+                // request delayed the first Short without adding anything needed by the UI.
                 val encoded = URLEncoder.encode("#shorts", "UTF-8")
-                val searchUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoDuration=short&maxResults=50&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}"
+                val searchUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoDuration=short&maxResults=20&q=$encoded&regionCode=TR&key=${BuildConfig.YOUTUBE_API_KEY}"
                 connection = URL(searchUrl).openConnection() as HttpURLConnection
-                connection.connectTimeout = 15000
-                connection.readTimeout = 15000
-                val searchCode = connection.responseCode
-                val searchStream = if (searchCode in 200..299) connection.inputStream else connection.errorStream
-                val searchJson = JSONObject(searchStream?.bufferedReader()?.use { it.readText() } ?: "")
-                connection.disconnect()
-                connection = null
-
-                val searchItems = searchJson.optJSONArray("items")
-                val ids = ArrayList<String>()
-                if (searchItems != null) {
-                    for (i in 0 until searchItems.length()) {
-                        val id = searchItems.optJSONObject(i)?.optJSONObject("id")?.optString("videoId").orEmpty()
-                        if (id.isNotBlank() && id != "null") ids.add(id)
-                    }
+                connection.connectTimeout = 10000
+                connection.readTimeout = 12000
+                connection.setRequestProperty("Accept", "application/json")
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: "")
+                if (code !in 200..299) {
+                    val apiMessage = json.optJSONObject("error")?.optString("message").orEmpty()
+                    throw IllegalStateException("Shorts search failed: $apiMessage")
                 }
-                if (ids.isEmpty()) throw IllegalStateException("No Shorts search results")
 
-                val detailsUrl = "https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics,contentDetails&id=${ids.joinToString(",")}&key=${BuildConfig.YOUTUBE_API_KEY}"
-                connection = URL(detailsUrl).openConnection() as HttpURLConnection
-                connection.connectTimeout = 15000
-                connection.readTimeout = 15000
-                val detailsCode = connection.responseCode
-                val detailsStream = if (detailsCode in 200..299) connection.inputStream else connection.errorStream
-                val detailsJson = JSONObject(detailsStream?.bufferedReader()?.use { it.readText() } ?: "")
-                val items = detailsJson.optJSONArray("items")
+                val items = json.optJSONArray("items")
                 val videos = ArrayList<VideoItem>()
                 if (items != null) {
                     for (i in 0 until items.length()) {
                         val item = items.optJSONObject(i) ?: continue
+                        val id = item.optJSONObject("id")?.optString("videoId").orEmpty()
                         val snippet = item.optJSONObject("snippet") ?: continue
-                        val seconds = durationSeconds(item.optJSONObject("contentDetails")?.optString("duration").orEmpty())
-                        // YouTube Data API labels short videos as <= 60 seconds; Shorts may also be longer.
-                        if (seconds <= 0 || seconds > 180) continue
+                        if (id.isBlank() || id == "null") continue
                         val thumbs = snippet.optJSONObject("thumbnails")
-                        val thumb = thumbs?.optJSONObject("maxres")?.optString("url")
-                            ?: thumbs?.optJSONObject("high")?.optString("url")
+                        val thumb = thumbs?.optJSONObject("high")?.optString("url")
                             ?: thumbs?.optJSONObject("medium")?.optString("url")
                             ?: thumbs?.optJSONObject("default")?.optString("url").orEmpty()
                         videos.add(VideoItem(
-                            item.optString("id"),
+                            id,
                             snippet.optString("title", "Short"),
                             snippet.optString("channelTitle", "YouTube"),
-                            item.optJSONObject("statistics")?.optString("viewCount").orEmpty(),
+                            "",
                             snippet.optString("publishedAt").take(10),
                             thumb
                         ))
                     }
                 }
+
                 runOnUiThread {
                     if (ticket != shortsLoadingTicket || isFinishing || currentTab != "Shorts") return@runOnUiThread
                     shortsVideos = videos
