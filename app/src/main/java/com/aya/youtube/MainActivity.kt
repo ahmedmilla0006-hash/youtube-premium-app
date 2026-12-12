@@ -1369,8 +1369,8 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.BLACK)
             addView(web, FrameLayout.LayoutParams(-1, -1))
         }
-        // Use YouTube's original watch page as the default in-app player.
-        usingWatchPageTest = true
+        // Restore the previous embedded YouTube IFrame player.
+        usingWatchPageTest = false
         page.addView(playerFrame, LinearLayout.LayoutParams(-1, dp(224)))
         page.addView(label(video.title, 17f, white, true).apply {
             setPadding(dp(14), dp(12), dp(14), dp(4))
@@ -1467,7 +1467,7 @@ class MainActivity : Activity() {
         else commentsBox.addView(label("اربط حساب YouTube لعرض التعليقات وكتابتها.", 12f, muted))
         contentArea.removeAllViews()
         contentArea.addView(wrapScroll(page))
-        web.loadUrl("https://www.youtube.com/watch?v=${video.id}")
+        loadEmbeddedVideo(video.id)
     }
 
     private fun ensurePlayer(): WebView {
