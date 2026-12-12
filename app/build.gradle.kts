@@ -15,7 +15,7 @@ android {
     }
     buildFeatures { buildConfig = true }
     defaultConfig {
-        buildConfigField("String", "YOUTUBE_API_KEY", "\"\${providers.gradleProperty("YOUTUBE_API_KEY").orElse("").get()}\"")
+        buildConfigField("String", "YOUTUBE_API_KEY", "\"${providers.gradleProperty("YOUTUBE_API_KEY").orElse("").get()}\"")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
