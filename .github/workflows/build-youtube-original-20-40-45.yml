@@ -99,7 +99,7 @@ jobs:
           p = Path("decoded/AndroidManifest.xml")
           s = p.read_text(encoding="utf-8")
           if valid_icon:
-              m = re.search(r"<application\\b[^>]*>", s)
+              m = re.search(r"<application\b[^>]*>", s)
               if not m:
                   raise SystemExit("AndroidManifest.xml has no application element")
               tag = m.group(0)
@@ -108,7 +108,7 @@ jobs:
               else:
                   tag = tag[:-1] + ' android:icon="@drawable/ypremium_launcher">'
               s = s[:m.start()] + tag + s[m.end():]
-          s, count = re.subn(r'(<manifest\\b[^>]*\\bpackage=")[^"]*(")', r'\\g<1>com.ypremium.app\\2', s, count=1)
+          s, count = re.subn(r'(<manifest\b[^>]*\bpackage=")[^"]*(")', r'\g<1>com.ypremium.app\2', s, count=1)
           if count != 1:
               raise SystemExit("Could not update manifest package attribute")
           p.write_text(s, encoding="utf-8")
