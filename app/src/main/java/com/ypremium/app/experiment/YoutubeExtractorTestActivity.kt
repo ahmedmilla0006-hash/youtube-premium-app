@@ -7,6 +7,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.view.Gravity
 import androidx.media3.common.MediaItem
 import android.content.ComponentName
 import androidx.media3.common.MediaMetadata
