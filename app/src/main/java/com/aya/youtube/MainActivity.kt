@@ -450,10 +450,7 @@ class MainActivity : Activity() {
         } else {
             // Render the public home feed immediately; subscription recommendations
             // load independently below instead of blocking the first screen.
-            loadVideoList(
-                "https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&chart=mostPopular&regionCode=TR&maxResults=20&key=${BuildConfig.YOUTUBE_API_KEY}",
-                page
-            )
+            loadRecommendedHome(page)
         }
 
         if (!token.isNullOrBlank()) {
@@ -830,6 +827,91 @@ class MainActivity : Activity() {
     private var shortsNextPageToken: String? = null
     private var shortsLoadingMore = false
     private val shortsLoadedIds = LinkedHashSet<String>()
+    private val shortsQueries = listOf("#شورتس", "كوميديا عربية", "طبخ عربي", "رياضة عربية", "قرآن قصير", "تقنية بالعربية")
+    private val shortsPageTokens = LinkedHashMap<String, String>()
+    private val homeRecommendationQueries = listOf("ترند عربي", "تقنية بالعربية", "كوميديا عربية", "طبخ عربي", "رياضة عربية", "محتوى عربي")
+    private val recommendationPrefs by lazy { getSharedPreferences("ypremium_recommendations", MODE_PRIVATE) }
+
+    private fun readSeenIds(key: String): LinkedHashSet<String> =
+        recommendationPrefs.getString(key, "").orEmpty().split("\\n")
+            .filter { it.isNotBlank() }.toCollection(LinkedHashSet())
+
+    private fun rememberSeenIds(key: String, ids: Collection<String>) {
+        val merged = readSeenIds(key)
+        ids.forEach { if (it.isNotBlank()) merged.add(it) }
+        recommendationPrefs.edit().putString(key, merged.toList().takeLast(300).joinToString("\\n")).apply()
+    }
+
+    private fun mixRecommendationGroups(groups: List<List<VideoItem>>): List<VideoItem> {
+        val result = LinkedHashMap<String, VideoItem>()
+        val maxSize = groups.maxOfOrNull { it.size } ?: 0
+        for (i in 0 until maxSize) {
+            groups.forEach { group -> group.getOrNull(i)?.let { result.putIfAbsent(it.id, it) } }
+        }
+        return result.values.toList()
+    }
+
+    private fun fetchRecommendationGroup(query: String, pageToken: String? = null, shortOnly: Boolean = false): Pair<List<VideoItem>, String?> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val tokenPart = pageToken?.let { "&pageToken=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+        val shortPart = if (shortOnly) "&videoDuration=short" else ""
+        val url = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&order=relevance&relevanceLanguage=ar&maxResults=10&regionCode=TR$shortPart&q=$encoded$tokenPart&key=${BuildConfig.YOUTUBE_API_KEY}"
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 10000
+            connection.readTimeout = 12000
+            connection.setRequestProperty("Accept", "application/json")
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: "")
+            if (code !in 200..299) {
+                val message = json.optJSONObject("error")?.optString("message").orEmpty()
+                throw IllegalStateException("Recommendation search failed: $message")
+            }
+            val videos = ArrayList<VideoItem>()
+            val items = json.optJSONArray("items")
+            if (items != null) for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: continue
+                val id = item.optJSONObject("id")?.optString("videoId").orEmpty()
+                val snippet = item.optJSONObject("snippet") ?: continue
+                if (id.isBlank() || id == "null") continue
+                val thumbs = snippet.optJSONObject("thumbnails")
+                val thumb = thumbs?.optJSONObject("high")?.optString("url")
+                    ?: thumbs?.optJSONObject("medium")?.optString("url")
+                    ?: thumbs?.optJSONObject("default")?.optString("url").orEmpty()
+                videos.add(VideoItem(id, snippet.optString("title", "فيديو"),
+                    snippet.optString("channelTitle", "YouTube"), "",
+                    snippet.optString("publishedAt").take(10), thumb, snippet.optString("channelId")))
+            }
+            val next = json.optString("nextPageToken").takeIf { it.isNotBlank() && it != "null" }
+            return videos to next
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun loadRecommendedHome(page: LinearLayout) {
+        val ticket = ++homeFeedTicket
+        executor.execute {
+            try {
+                val groups = homeRecommendationQueries.map { fetchRecommendationGroup(it).first }
+                val mixed = mixRecommendationGroups(groups)
+                val seen = readSeenIds("home_seen")
+                val fresh = mixed.filterNot { it.id in seen }
+                val selected = (if (fresh.isNotEmpty()) fresh else mixed).take(24)
+                rememberSeenIds("home_seen", selected.map { it.id })
+                runOnUiThread {
+                    if (ticket != homeFeedTicket || isFinishing || currentTab != "الرئيسية") return@runOnUiThread
+                    if (selected.isEmpty()) addInfoCard(page, "لم نعثر على فيديوهات جديدة. حاول التحديث لاحقاً.")
+                    else selected.forEach { addVideoCard(page, it) }
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    if (ticket == homeFeedTicket && !isFinishing) addInfoCard(page, "تعذر تحميل المقترحات. تحقق من الإنترنت ومفتاح API.")
+                }
+            }
+        }
+    }
 
     private fun showShorts() {
         currentTab = "Shorts"
@@ -849,6 +931,7 @@ class MainActivity : Activity() {
         }
         shortsVideos = emptyList()
         shortsLoadedIds.clear()
+        shortsPageTokens.clear()
         shortsNextPageToken = null
         shortsLoadingMore = false
         loadShortsVideos(loadMore = false)
@@ -856,64 +939,33 @@ class MainActivity : Activity() {
 
     private fun loadShortsVideos(loadMore: Boolean = false) {
         if (shortsLoadingMore) return
-        if (loadMore && shortsNextPageToken.isNullOrBlank()) return
+        if (loadMore && shortsPageTokens.values.none { !it.isNullOrBlank() }) return
         val ticket = if (loadMore) shortsLoadingTicket else ++shortsLoadingTicket
         shortsLoadingMore = true
-        val pageToken = if (loadMore) shortsNextPageToken else null
         executor.execute {
-            var connection: HttpURLConnection? = null
             try {
-                // Prefer Arabic Shorts topics while retaining YouTube's normal relevance ranking
-                // and the existing single-token pagination flow.
-                val arabicShortsQuery = "#shorts|شورتس|مقاطع عربية|كوميديا عربية|طبخ عربي|رياضة عربية|قرآن"
-                val encoded = URLEncoder.encode(arabicShortsQuery, "UTF-8")
-                val page = pageToken?.let { "&pageToken=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
-                val searchUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&order=relevance&relevanceLanguage=ar&videoDuration=short&maxResults=10&q=$encoded&regionCode=SA$page&key=${BuildConfig.YOUTUBE_API_KEY}"
-                connection = URL(searchUrl).openConnection() as HttpURLConnection
-                connection.connectTimeout = 10000
-                connection.readTimeout = 12000
-                connection.setRequestProperty("Accept", "application/json")
-                val code = connection.responseCode
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: "")
-                if (code !in 200..299) {
-                    val apiMessage = json.optJSONObject("error")?.optString("message").orEmpty()
-                    throw IllegalStateException("Shorts search failed: $apiMessage")
+                val groups = shortsQueries.map { query ->
+                    val token = if (loadMore) shortsPageTokens[query] else null
+                    val (videos, next) = if (loadMore && token.isNullOrBlank()) emptyList<VideoItem>() to null
+                        else fetchRecommendationGroup(query, token, shortOnly = true)
+                    query to (videos to next)
                 }
-
-                val items = json.optJSONArray("items")
-                val videos = ArrayList<VideoItem>()
-                if (items != null) {
-                    for (i in 0 until items.length()) {
-                        val item = items.optJSONObject(i) ?: continue
-                        val id = item.optJSONObject("id")?.optString("videoId").orEmpty()
-                        val snippet = item.optJSONObject("snippet") ?: continue
-                        if (id.isBlank() || id == "null" || id in shortsLoadedIds) continue
-                        val thumbs = snippet.optJSONObject("thumbnails")
-                        val thumb = thumbs?.optJSONObject("high")?.optString("url")
-                            ?: thumbs?.optJSONObject("medium")?.optString("url")
-                            ?: thumbs?.optJSONObject("default")?.optString("url").orEmpty()
-                        videos.add(VideoItem(
-                            id,
-                            snippet.optString("title", "Short"),
-                            snippet.optString("channelTitle", "YouTube"),
-                            "",
-                            snippet.optString("publishedAt").take(10),
-                            thumb,
-                            snippet.optString("channelId")
-                        ))
-                    }
+                val mixed = mixRecommendationGroups(groups.map { it.second.first })
+                val seen = readSeenIds("shorts_seen")
+                val fresh = mixed.filterNot { it.id in seen || it.id in shortsLoadedIds }
+                val selected = (if (fresh.isNotEmpty()) fresh else mixed.filterNot { it.id in shortsLoadedIds }).toMutableList()
+                groups.forEach { (query, result) ->
+                    result.second?.let { shortsPageTokens[query] = it } ?: shortsPageTokens.remove(query)
                 }
-                val nextToken = json.optString("nextPageToken").takeIf { it.isNotBlank() && it != "null" }
-
+                val nextExists = shortsPageTokens.isNotEmpty()
                 runOnUiThread {
                     if (ticket != shortsLoadingTicket || isFinishing || currentTab != "Shorts") return@runOnUiThread
                     shortsLoadingMore = false
-                    shortsNextPageToken = nextToken
-                    videos.forEach { shortsLoadedIds.add(it.id) }
-                    shortsVideos = if (loadMore) shortsVideos + videos else videos
+                    shortsNextPageToken = if (nextExists) "multi-query" else null
+                    selected.forEach { shortsLoadedIds.add(it.id) }
+                    shortsVideos = if (loadMore) shortsVideos + selected else selected
                     if (shortsVideos.isEmpty()) {
-                        shortsInfo?.text = "لم نعثر على مقاطع Shorts. تحقق من اتصال الإنترنت وحصة API."
+                        shortsInfo?.text = "لم نعثر على مقاطع جديدة. حاول لاحقاً."
                     } else if (!loadMore) {
                         shortsIndex = 0
                         showShortAt(0)
@@ -923,11 +975,9 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (ticket == shortsLoadingTicket && !isFinishing && currentTab == "Shorts") {
                         shortsLoadingMore = false
-                        if (shortsVideos.isEmpty()) shortsInfo?.text = "تعذر تحميل Shorts. تحقق من الإنترنت ومفتاح YouTube API."
+                        if (shortsVideos.isEmpty()) shortsInfo?.text = "تعذر تحميل المقترحات. تحقق من الإنترنت ومفتاح API."
                     }
                 }
-            } finally {
-                connection?.disconnect()
             }
         }
     }
@@ -950,6 +1000,7 @@ class MainActivity : Activity() {
         currentVideo = video
         usingWatchPageTest = false
         rememberVideo(video)
+        rememberSeenIds("shorts_seen", listOf(video.id))
         playerExpanded = true
         miniBar.visibility = View.GONE
         val host = shortsHost ?: return
