@@ -15,11 +15,12 @@ android {
     }
     buildFeatures { buildConfig = true }
     defaultConfig {
-        buildConfigField("String", "YOUTUBE_API_KEY", "\"${providers.gradleProperty("YOUTUBE_API_KEY").orElse("").get()}\"")
+        buildConfigField("String", "YOUTUBE_API_KEY", "\"\${providers.gradleProperty("YOUTUBE_API_KEY").orElse("").get()}\"")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
     signingConfigs {
         create("stable") {
@@ -48,4 +49,8 @@ dependencies {
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
+
+    // Isolated YouTube extraction experiment; existing player/UI remain unchanged.
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }
