@@ -100,10 +100,18 @@ jobs:
                   tag = tag[:-1] + f' android:{attr}="@drawable/ypremium_launcher">'
           s = s[:m.start()] + tag + s[m.end():]
           p.write_text(s, encoding="utf-8")
+          # Set the application ID directly in the decoded manifest.
+          s = p.read_text(encoding="utf-8")
+          s, count = re.subn(r'(<manifest\\b[^>]*\\bpackage=")[^"]*(")', r'\\g<1>com.ypremium.app\\2', s, count=1)
+          if count != 1:
+              raise SystemExit("Could not update manifest package attribute")
+          p.write_text(s, encoding="utf-8")
           check = p.read_text(encoding="utf-8")
           if 'android:icon="@drawable/ypremium_launcher"' not in check:
               raise SystemExit("Launcher icon reference was not set")
-          print("Manifest launcher icon now points to drawable/ypremium_launcher.png")
+          if 'package="com.ypremium.app"' not in check:
+              raise SystemExit("Application package was not set")
+          print("Manifest package and launcher icon updated")
           PY
           test -s decoded/res/drawable-nodpi/ypremium_launcher.png
 
@@ -111,7 +119,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apktool b decoded --rename-manifest-package com.ypremium.app -o youtube-custom-unsigned.apk
+          apktool b decoded -o youtube-custom-unsigned.apk
           test -s youtube-custom-unsigned.apk
           unzip -t youtube-custom-unsigned.apk >/dev/null
           aapt dump badging youtube-custom-unsigned.apk | tee unsigned-identity.txt
