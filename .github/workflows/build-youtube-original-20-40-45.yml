@@ -72,46 +72,37 @@ jobs:
       - name: Decode original APK
         run: apktool d -f youtube-original.apk -o decoded
 
-      - name: Replace launcher icon images
+      - name: Set the launcher icon explicitly in AndroidManifest
         shell: bash
         run: |
           set -euo pipefail
           test -s ic_launcher.png
+          mkdir -p decoded/res/drawable-nodpi
+          cp ic_launcher.png decoded/res/drawable-nodpi/ypremium_launcher.png
           python3 - <<'PY'
           from pathlib import Path
-          from PIL import Image
           import re
-          root = Path("decoded/res")
-          source = Image.open("ic_launcher.png").convert("RGBA")
-          image_exts = {".png", ".webp", ".jpg", ".jpeg"}
-          targets = []
-          # YouTube 20.40.45 stores launcher variants under mipmap resource folders.
-          for folder in root.glob("mipmap*"):
-              for item in folder.rglob("*"):
-                  if item.is_file() and item.suffix.lower() in image_exts:
-                      targets.append(item)
-          # Include bitmap layers referenced by adaptive launcher icon XMLs.
-          for folder in root.glob("mipmap*"):
-              for xml in folder.rglob("*.xml"):
-                  data = xml.read_text(encoding="utf-8", errors="ignore")
-                  for ref in re.findall(r"@(?:drawable|mipmap)/([A-Za-z0-9_]+)", data):
-                      for item in root.rglob(ref + ".*"):
-                          if item.is_file() and item.suffix.lower() in image_exts:
-                              targets.append(item)
-          targets = sorted(set(targets))
-          if not targets:
-              raise SystemExit("No launcher mipmap images found in decoded APK")
-          for item in targets:
-              with Image.open(item) as old:
-                  size = old.size
-              out = source.resize(size, Image.Resampling.LANCZOS)
-              suffix = item.suffix.lower()
-              if suffix == ".webp": out.save(item, "WEBP", lossless=True)
-              elif suffix in {".jpg", ".jpeg"}: out.convert("RGB").save(item, "JPEG", quality=95)
-              else: out.save(item, "PNG")
-          print(f"Replaced {len(targets)} launcher icon bitmap variants:")
-          print("\\n".join(map(str, targets)))
+          p = Path("decoded/AndroidManifest.xml")
+          s = p.read_text(encoding="utf-8")
+          m = re.search(r"<application\\b[^>]*>", s)
+          if not m:
+              raise SystemExit("AndroidManifest.xml has no application element")
+          tag = m.group(0)
+          for attr in ("icon", "roundIcon"):
+              pattern = rf'android:{attr}="[^"]*"'
+              replacement = f'android:{attr}="@drawable/ypremium_launcher"'
+              if re.search(pattern, tag):
+                  tag = re.sub(pattern, replacement, tag, count=1)
+              elif attr == "icon":
+                  tag = tag[:-1] + f' android:{attr}="@drawable/ypremium_launcher">'
+          s = s[:m.start()] + tag + s[m.end():]
+          p.write_text(s, encoding="utf-8")
+          check = p.read_text(encoding="utf-8")
+          if 'android:icon="@drawable/ypremium_launcher"' not in check:
+              raise SystemExit("Launcher icon reference was not set")
+          print("Manifest launcher icon now points to drawable/ypremium_launcher.png")
           PY
+          test -s decoded/res/drawable-nodpi/ypremium_launcher.png
 
       - name: Rebuild with custom application ID
         shell: bash
