@@ -104,7 +104,10 @@ jobs:
           grep -q "package: name='com.ypremium.app'" unsigned-identity.txt
 
       - name: Align APK
-        run: "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -p 4 youtube-custom-unsigned.apk youtube-custom-aligned.apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -f -p 4 youtube-custom-unsigned.apk youtube-custom-aligned.apk
 
       - name: Load permanent signing key from repository secrets
         shell: bash
