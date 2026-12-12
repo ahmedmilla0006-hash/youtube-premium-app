@@ -1475,11 +1475,23 @@ class MainActivity : Activity() {
         if (existing != null) return existing
         val web = WebView(this).apply {
             setBackgroundColor(Color.BLACK)
+            // Keep the official YouTube watch page inside the app WebView.
+            // Restrict unnecessary WebView capabilities while preserving playback,
+            // browser storage, and YouTube's required third-party cookies.
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.databaseEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
             settings.loadWithOverviewMode = true
             settings.useWideViewPort = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = true
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            settings.setSupportMultipleWindows(false)
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                settings.safeBrowsingEnabled = true
+            }
             val zoomDetector = ScaleGestureDetector(this@MainActivity, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
                     playerZoom = (playerZoom * detector.scaleFactor).coerceIn(1f, 2.5f)
@@ -2188,6 +2200,17 @@ class MainActivity : Activity() {
         } else {
             super.onBackPressed()
         }
+    }
+
+    override fun onPause() {
+        // Pause WebView timers/media cleanly when Y Premium leaves the foreground.
+        playerWeb?.onPause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        playerWeb?.onResume()
     }
 
     override fun onDestroy() {
