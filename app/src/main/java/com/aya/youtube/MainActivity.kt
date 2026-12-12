@@ -2068,6 +2068,10 @@ class MainActivity : Activity() {
         item("بياناتك في YouTube") { openExternal("https://myaccount.google.com/yourdata/youtube") }
         item("سجل المشاهدة") { openExternal("https://www.youtube.com/feed/history") }
         item("إدارة نشاط YouTube") { openExternal("https://myactivity.google.com/product/youtube") }
+        section("اختبارات تقنية")
+        item("اختبار محرك البث التجريبي", "استخراج رابط بث عام وتجربته بمشغل Media3 دون تغيير المشغل الحالي.") {
+            startActivity(Intent(this, com.ypremium.app.experiment.YoutubeExtractorTestActivity::class.java))
+        }
         section("الخدمات والاشتراكات")
         item("YouTube Premium") { openExternal("https://www.youtube.com/premium") }
         item("الاشتراكات والمشتريات") { openExternal("https://www.youtube.com/paid_memberships") }
