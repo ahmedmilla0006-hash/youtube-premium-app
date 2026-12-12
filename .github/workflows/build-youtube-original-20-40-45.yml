@@ -75,6 +75,29 @@ jobs:
       - name: Decode original APK
         run: apktool d -f youtube-original.apk -o decoded
 
+      - name: Rebind internal YouTube package references in DEX code
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          old = "com.google.android.youtube"
+          new = "com.ypremium.app"
+          files = list(Path("decoded").glob("smali*/**/*.smali"))
+          changed_files = 0
+          replacements = 0
+          for path in files:
+              text = path.read_text(encoding="utf-8")
+              count = text.count(old)
+              if count:
+                  path.write_text(text.replace(old, new), encoding="utf-8")
+                  changed_files += 1
+                  replacements += count
+          print(f"Rebound {replacements} internal package references in {changed_files} smali files")
+          if replacements == 0:
+              raise SystemExit("No original YouTube package references found in decoded DEX")
+          PY
+
       - name: Validate optional launcher icon and set package in AndroidManifest
         shell: bash
         run: |
