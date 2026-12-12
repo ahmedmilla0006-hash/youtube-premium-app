@@ -49,6 +49,7 @@ dependencies {
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-session:1.5.1")
 
     // Isolated YouTube extraction experiment; existing player/UI remain unchanged.
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
