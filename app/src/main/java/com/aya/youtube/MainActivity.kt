@@ -905,9 +905,12 @@ class MainActivity : Activity() {
                     if (selected.isEmpty()) addInfoCard(page, "لم نعثر على فيديوهات جديدة. حاول التحديث لاحقاً.")
                     else selected.forEach { addVideoCard(page, it) }
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                val detail = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
                 runOnUiThread {
-                    if (ticket == homeFeedTicket && !isFinishing) addInfoCard(page, "تعذر تحميل المقترحات. تحقق من الإنترنت ومفتاح API.")
+                    if (ticket == homeFeedTicket && !isFinishing) {
+                        addInfoCard(page, "تعذر تحميل المقترحات: $detail")
+                    }
                 }
             }
         }
