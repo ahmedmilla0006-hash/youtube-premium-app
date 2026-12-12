@@ -3,14 +3,16 @@ package com.ypremium.app.experiment
 import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
-import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
+import android.content.ComponentName
+import androidx.media3.common.MediaMetadata
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import java.util.concurrent.Executor
 import androidx.media3.ui.PlayerView
 import java.util.concurrent.Executors
 
@@ -19,7 +21,7 @@ import java.util.concurrent.Executors
  */
 class YoutubeExtractorTestActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
-    private var player: ExoPlayer? = null
+    private var mediaController: MediaController? = null
     private lateinit var status: TextView
     private lateinit var playerContainer: LinearLayout
 
@@ -95,8 +97,8 @@ class YoutubeExtractorTestActivity : Activity() {
                         ?: error("لم يتم العثور على رابط بث مباشر.")
                     runOnUiThread {
                         testButton.isEnabled = true
-                        status.text = "تم الاستخراج: ${result.title}\nالمعرّف: ${result.videoId}\nسيتم اختبار أول رابط بث متاح."
-                        startPlayback(streamUrl)
+                        status.text = "تم الاستخراج: ${result.title}\nالمعرّف: ${result.videoId}\nسيبدأ الصوت عبر خدمة الخلفية التجريبية."
+                        startBackgroundPlayback(streamUrl, result.title)
                     }
                 } catch (error: Exception) {
                     runOnUiThread {
@@ -108,27 +110,49 @@ class YoutubeExtractorTestActivity : Activity() {
         }
     }
 
-    private fun startPlayback(streamUrl: String) {
-        player?.release()
+    private fun startBackgroundPlayback(streamUrl: String, title: String) {
         playerContainer.removeAllViews()
-        val exo = ExoPlayer.Builder(this).build()
-        player = exo
         val view = PlayerView(this).apply {
-            player = exo
             useController = true
         }
         playerContainer.addView(view, LinearLayout.LayoutParams(-1, dp(230)))
-        exo.setMediaItem(MediaItem.fromUri(streamUrl))
-        exo.prepare()
-        exo.playWhenReady = true
+
+        status.text = "جارٍ الاتصال بخدمة التشغيل الخلفية…"
+        val token = SessionToken(
+            this,
+            ComponentName(this, YPremiumPlaybackService::class.java)
+        )
+        val future = MediaController.Builder(this, token).buildAsync()
+        future.addListener({
+            if (isFinishing || isDestroyed) {
+                future.get().release()
+                return@addListener
+            }
+            try {
+                val controller = future.get()
+                mediaController?.release()
+                mediaController = controller
+                view.player = controller
+                val item = MediaItem.Builder()
+                    .setUri(streamUrl)
+                    .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
+                    .build()
+                controller.setMediaItem(item)
+                controller.prepare()
+                controller.play()
+                status.text = "يعمل الصوت عبر خدمة الخلفية. اخرج للشاشة الرئيسية لاختبار الاستمرار، وستظهر تحكمات الوسائط عند دعم النظام."
+            } catch (error: Exception) {
+                status.text = "تعذر بدء خدمة التشغيل: ${error.message ?: error.javaClass.simpleName}"
+            }
+        }, Executor { command -> runOnUiThread(command) })
     }
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
     override fun onDestroy() {
-        player?.release()
-        player = null
+        mediaController?.release()
+        mediaController = null
         worker.shutdownNow()
         super.onDestroy()
     }
