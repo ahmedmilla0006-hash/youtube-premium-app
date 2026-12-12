@@ -108,29 +108,38 @@ jobs:
               else:
                   tag = tag[:-1] + ' android:icon="@drawable/ypremium_launcher">'
               s = s[:m.start()] + tag + s[m.end():]
-          s, count = re.subn(r'(<manifest\b[^>]*\bpackage=")[^"]*(")', r'\g<1>com.ypremium.app\2', s, count=1)
+          s, count = re.subn(r'(<manifest\\b[^>]*\\bpackage=")[^"]*(")', r'\\g<1>com.ypremium.app\\2', s, count=1)
           if count != 1:
               raise SystemExit("Could not update manifest package attribute")
-          # Prevent INSTALL_FAILED_CONFLICTING_PROVIDER: clone all provider authorities
-          # and custom permission names into the new package namespace.
+          # Rename the old package namespace everywhere in the decoded manifest.
           s = s.replace("com.google.android.youtube", "com.ypremium.app")
+          s = s.replace("${applicationId}", "com.ypremium.app")
+          # Force the visible launcher label; don't rely on a guessed string resource name.
+          app_match = re.search(r"<application\\b[^>]*>", s)
+          if not app_match:
+              raise SystemExit("AndroidManifest.xml has no application element")
+          app_tag = app_match.group(0)
+          if re.search(r'android:label="[^"]*"', app_tag):
+              app_tag = re.sub(r'android:label="[^"]*"', 'android:label="Y Premium"', app_tag, count=1)
+          else:
+              app_tag = app_tag[:-1] + ' android:label="Y Premium">'
+          s = s[:app_match.start()] + app_tag + s[app_match.end():]
           p.write_text(s, encoding="utf-8")
           if 'package="com.ypremium.app"' not in s:
               raise SystemExit("Application package was not set")
-          if "com.google.android.youtube" in s:
-              raise SystemExit("Old YouTube namespace remains in AndroidManifest.xml")
-          # Match the visible launcher/app name to the supplied icon.
-          changed_label = False
-          for strings in Path("decoded/res").glob("values*/strings.xml"):
-              data = strings.read_text(encoding="utf-8")
-              data, n = re.subn(r'(<string\s+name="app_name"[^>]*>).*?(</string>)',
-                                r'\g<1>Y Premium\2', data, count=1, flags=re.S)
-              if n:
-                  strings.write_text(data, encoding="utf-8")
-                  changed_label = True
-          if not changed_label:
-              print("WARNING: app_name string not found; inspect decoded resources")
-          print("Package namespace set to com.ypremium.app; app label set to Y Premium when found")
+          if "com.google.android.youtube" in s or "${applicationId}" in s:
+              raise SystemExit("Old package namespace or unresolved applicationId remains in manifest")
+          # Assert provider authorities are unique and no longer use the original package.
+          authorities = []
+          for tag in re.findall(r"<provider\\b[^>]*>", s):
+              m = re.search(r'android:authorities="([^"]+)"', tag)
+              if m:
+                  authorities.extend(x.strip() for x in m.group(1).split(";") if x.strip())
+          if len(authorities) != len(set(authorities)):
+              raise SystemExit("Duplicate ContentProvider authorities inside Y Premium manifest")
+          if any(x == "com.google.android.youtube" or x.startswith("com.google.android.youtube.") for x in authorities):
+              raise SystemExit("An original YouTube ContentProvider authority remains")
+          print("Manifest package, provider authorities, and Y Premium app label validated")
           PY
 
       - name: Rebuild with custom application ID
@@ -176,6 +185,9 @@ jobs:
             --ks-key-alias "$ANDROID_KEY_ALIAS" \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
             --key-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
             --out YouTube-20.40.45-com.ypremium.app.apk \
             youtube-custom-aligned.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs YouTube-20.40.45-com.ypremium.app.apk | tee signature-report.txt
