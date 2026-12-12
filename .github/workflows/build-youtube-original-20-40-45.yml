@@ -108,14 +108,14 @@ jobs:
               else:
                   tag = tag[:-1] + ' android:icon="@drawable/ypremium_launcher">'
               s = s[:m.start()] + tag + s[m.end():]
-          s, count = re.subn(r'(<manifest\\b[^>]*\\bpackage=")[^"]*(")', r'\\g<1>com.ypremium.app\\2', s, count=1)
+          s, count = re.subn(r'(<manifest\b[^>]*\bpackage=")[^"]*(")', r'\g<1>com.ypremium.app\\2', s, count=1)
           if count != 1:
               raise SystemExit("Could not update manifest package attribute")
           # Rename the old package namespace everywhere in the decoded manifest.
           s = s.replace("com.google.android.youtube", "com.ypremium.app")
           s = s.replace("${applicationId}", "com.ypremium.app")
           # Force the visible launcher label; don't rely on a guessed string resource name.
-          app_match = re.search(r"<application\\b[^>]*>", s)
+          app_match = re.search(r"<application\b[^>]*>", s)
           if not app_match:
               raise SystemExit("AndroidManifest.xml has no application element")
           app_tag = app_match.group(0)
@@ -131,7 +131,7 @@ jobs:
               raise SystemExit("Old package namespace or unresolved applicationId remains in manifest")
           # Assert provider authorities are unique and no longer use the original package.
           authorities = []
-          for tag in re.findall(r"<provider\\b[^>]*>", s):
+          for tag in re.findall(r"<provider\b[^>]*>", s):
               m = re.search(r'android:authorities="([^"]+)"', tag)
               if m:
                   authorities.extend(x.strip() for x in m.group(1).split(";") if x.strip())
