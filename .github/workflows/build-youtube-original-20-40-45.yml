@@ -111,10 +111,26 @@ jobs:
           s, count = re.subn(r'(<manifest\b[^>]*\bpackage=")[^"]*(")', r'\g<1>com.ypremium.app\2', s, count=1)
           if count != 1:
               raise SystemExit("Could not update manifest package attribute")
+          # Prevent INSTALL_FAILED_CONFLICTING_PROVIDER: clone all provider authorities
+          # and custom permission names into the new package namespace.
+          s = s.replace("com.google.android.youtube", "com.ypremium.app")
           p.write_text(s, encoding="utf-8")
           if 'package="com.ypremium.app"' not in s:
               raise SystemExit("Application package was not set")
-          print("Manifest package set to com.ypremium.app")
+          if "com.google.android.youtube" in s:
+              raise SystemExit("Old YouTube namespace remains in AndroidManifest.xml")
+          # Match the visible launcher/app name to the supplied icon.
+          changed_label = False
+          for strings in Path("decoded/res").glob("values*/strings.xml"):
+              data = strings.read_text(encoding="utf-8")
+              data, n = re.subn(r'(<string\s+name="app_name"[^>]*>).*?(</string>)',
+                                r'\g<1>Y Premium\2', data, count=1, flags=re.S)
+              if n:
+                  strings.write_text(data, encoding="utf-8")
+                  changed_label = True
+          if not changed_label:
+              print("WARNING: app_name string not found; inspect decoded resources")
+          print("Package namespace set to com.ypremium.app; app label set to Y Premium when found")
           PY
 
       - name: Rebuild with custom application ID
