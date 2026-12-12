@@ -119,7 +119,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apktool b decoded -o youtube-custom-unsigned.apk
+          # Apktool 2.11.1 supports the legacy aapt1 backend; use it to avoid the bundled aapt2 crash (exit 139) on this runner.
+          apktool b --use-aapt1 decoded -o youtube-custom-unsigned.apk
           test -s youtube-custom-unsigned.apk
           unzip -t youtube-custom-unsigned.apk >/dev/null
           aapt dump badging youtube-custom-unsigned.apk | tee unsigned-identity.txt
