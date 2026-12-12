@@ -851,6 +851,63 @@ class MainActivity : Activity() {
         return result.values.toList()
     }
 
+    private fun recommendationCache(key: String): Pair<List<VideoItem>, String?>? {
+        val raw = recommendationPrefs.getString("cache_$key", null) ?: return null
+        return try {
+            val json = JSONObject(raw)
+            val items = json.optJSONArray("items") ?: return null
+            val videos = ArrayList<VideoItem>()
+            for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: continue
+                videos.add(VideoItem(item.optString("id"), item.optString("title"),
+                    item.optString("channel"), item.optString("views"), item.optString("age"),
+                    item.optString("thumbnail"), item.optString("channelId")))
+            }
+            videos to json.optString("next").takeIf { it.isNotBlank() && it != "null" }
+        } catch (_: Exception) { null }
+    }
+
+    private fun saveRecommendationCache(key: String, result: Pair<List<VideoItem>, String?>) {
+        val items = org.json.JSONArray()
+        result.first.forEach { video ->
+            items.put(JSONObject().put("id", video.id).put("title", video.title)
+                .put("channel", video.channel).put("views", video.views).put("age", video.age)
+                .put("thumbnail", video.thumbnail).put("channelId", video.channelId))
+        }
+        recommendationPrefs.edit().putString("cache_$key",
+            JSONObject().put("items", items).put("next", result.second ?: "").toString())
+            .putLong("cache_time_$key", System.currentTimeMillis()).apply()
+    }
+
+    private fun takeRecommendationRequestSlot(): Boolean = synchronized(recommendationPrefs) {
+        val now = System.currentTimeMillis()
+        val start = recommendationPrefs.getLong("request_window_start", 0L)
+        val count = if (now - start >= 24L * 60L * 60L * 1000L || now < start) 0
+            else recommendationPrefs.getInt("request_window_count", 0)
+        if (count >= 4) return@synchronized false
+        recommendationPrefs.edit().putLong("request_window_start", if (count == 0) now else start)
+            .putInt("request_window_count", count + 1).commit()
+    }
+
+    private fun loadCachedOrFetchRecommendation(query: String, cacheKey: String, pageToken: String? = null,
+                                                 shortOnly: Boolean = false): Pair<List<VideoItem>, String?> {
+        val cached = recommendationCache(cacheKey)
+        val cachedAt = recommendationPrefs.getLong("cache_time_$cacheKey", 0L)
+        val freshCache = cached != null && System.currentTimeMillis() - cachedAt < 12L * 60L * 60L * 1000L
+        if (freshCache && pageToken == null) return cached!!
+        if (!takeRecommendationRequestSlot()) {
+            if (cached != null) return cached
+            throw IllegalStateException("انتهت حصة طلبات المقترحات المؤقتة؛ ستُعاد المحاولة بعد تجددها.")
+        }
+        return try {
+            fetchRecommendationGroup(query, pageToken, shortOnly).also {
+                if (pageToken == null) saveRecommendationCache(cacheKey, it)
+            }
+        } catch (error: Exception) {
+            if (cached != null) cached else throw error
+        }
+    }
+
     private fun fetchRecommendationGroup(query: String, pageToken: String? = null, shortOnly: Boolean = false): Pair<List<VideoItem>, String?> {
         val encoded = URLEncoder.encode(query, "UTF-8")
         val tokenPart = pageToken?.let { "&pageToken=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
@@ -894,8 +951,11 @@ class MainActivity : Activity() {
         val ticket = ++homeFeedTicket
         executor.execute {
             try {
-                val groups = homeRecommendationQueries.map { fetchRecommendationGroup(it).first }
-                val mixed = mixRecommendationGroups(groups)
+                val queryIndex = recommendationPrefs.getInt("home_query_index", 0).mod(homeRecommendationQueries.size)
+                val query = homeRecommendationQueries[queryIndex]
+                recommendationPrefs.edit().putInt("home_query_index", (queryIndex + 1) % homeRecommendationQueries.size).apply()
+                val result = loadCachedOrFetchRecommendation(query, "home_feed")
+                val mixed = result.first
                 val seen = readSeenIds("home_seen")
                 val fresh = mixed.filterNot { it.id in seen }
                 val selected = (if (fresh.isNotEmpty()) fresh else mixed).take(24)
@@ -947,19 +1007,21 @@ class MainActivity : Activity() {
         shortsLoadingMore = true
         executor.execute {
             try {
-                val groups = shortsQueries.map { query ->
-                    val token = if (loadMore) shortsPageTokens[query] else null
-                    val (videos, next) = if (loadMore && token.isNullOrBlank()) emptyList<VideoItem>() to null
-                        else fetchRecommendationGroup(query, token, shortOnly = true)
-                    query to (videos to next)
-                }
-                val mixed = mixRecommendationGroups(groups.map { it.second.first })
+                val queryIndex = recommendationPrefs.getInt("shorts_query_index", 0).mod(shortsQueries.size)
+                val query = shortsQueries[queryIndex]
+                val token = if (loadMore) shortsPageTokens[query] else null
+                val result = if (loadMore && token.isNullOrBlank()) emptyList<VideoItem>() to null
+                    else loadCachedOrFetchRecommendation(query, "shorts_$queryIndex", token, shortOnly = true)
+                val groups = listOf(query to result)
+                val mixed = result.first
                 val seen = readSeenIds("shorts_seen")
                 val fresh = mixed.filterNot { it.id in seen || it.id in shortsLoadedIds }
                 val selected = (if (fresh.isNotEmpty()) fresh else mixed.filterNot { it.id in shortsLoadedIds }).toMutableList()
                 groups.forEach { (query, result) ->
                     result.second?.let { shortsPageTokens[query] = it } ?: shortsPageTokens.remove(query)
                 }
+                if (!loadMore) recommendationPrefs.edit()
+                    .putInt("shorts_query_index", (queryIndex + 1) % shortsQueries.size).apply()
                 val nextExists = shortsPageTokens.isNotEmpty()
                 runOnUiThread {
                     if (ticket != shortsLoadingTicket || isFinishing || currentTab != "Shorts") return@runOnUiThread
