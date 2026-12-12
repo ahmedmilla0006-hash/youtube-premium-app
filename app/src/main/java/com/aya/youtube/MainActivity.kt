@@ -863,10 +863,12 @@ class MainActivity : Activity() {
         executor.execute {
             var connection: HttpURLConnection? = null
             try {
-                // Newest first; use YouTube's page token to keep the vertical feed moving.
-                val encoded = URLEncoder.encode("#shorts", "UTF-8")
+                // Prefer Arabic Shorts topics while retaining YouTube's normal relevance ranking
+                // and the existing single-token pagination flow.
+                val arabicShortsQuery = "#shorts|شورتس|مقاطع عربية|كوميديا عربية|طبخ عربي|رياضة عربية|قرآن"
+                val encoded = URLEncoder.encode(arabicShortsQuery, "UTF-8")
                 val page = pageToken?.let { "&pageToken=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
-                val searchUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&order=date&videoDuration=short&maxResults=10&q=$encoded&regionCode=TR$page&key=${BuildConfig.YOUTUBE_API_KEY}"
+                val searchUrl = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&order=relevance&relevanceLanguage=ar&videoDuration=short&maxResults=10&q=$encoded&regionCode=SA$page&key=${BuildConfig.YOUTUBE_API_KEY}"
                 connection = URL(searchUrl).openConnection() as HttpURLConnection
                 connection.connectTimeout = 10000
                 connection.readTimeout = 12000
