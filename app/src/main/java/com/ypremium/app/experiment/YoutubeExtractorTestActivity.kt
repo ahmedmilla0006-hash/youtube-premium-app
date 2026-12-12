@@ -92,8 +92,8 @@ class YoutubeExtractorTestActivity : Activity() {
             worker.execute {
                 try {
                     val result = YoutubeExtractorProbe.extractPublicVideo(url)
-                    val streamUrl = result.videoStreamUrls.firstOrNull()
-                        ?: result.audioStreamUrls.firstOrNull()
+                    val streamUrl = result.audioStreamUrls.firstOrNull()
+                        ?: result.videoStreamUrls.firstOrNull()
                         ?: error("لم يتم العثور على رابط بث مباشر.")
                     runOnUiThread {
                         testButton.isEnabled = true
