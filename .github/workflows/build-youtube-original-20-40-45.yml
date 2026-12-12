@@ -22,8 +22,22 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure preinstalled Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          test -d "$SDK_ROOT/cmdline-tools"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install 'build-tools;35.0.0' 'platforms;android-35'
+          test -x "$SDK_ROOT/build-tools/35.0.0/apksigner"
+          test -x "$SDK_ROOT/build-tools/35.0.0/zipalign"
 
       - name: Install tools
         shell: bash
@@ -31,9 +45,6 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y aapt python3-pil
-          sdkmanager --install 'build-tools;35.0.0' 'platforms;android-35'
-          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
 
       - name: Install apktool
         shell: bash
@@ -70,15 +81,12 @@ jobs:
           from pathlib import Path
           from PIL import Image
           import re, xml.etree.ElementTree as ET
-
           root = Path("decoded")
           manifest = ET.parse(root / "AndroidManifest.xml").getroot()
           android = "{http://schemas.android.com/apk/res/android}"
           icon_ref = manifest.find("application").get(android + "icon")
           if not icon_ref:
               raise SystemExit("Manifest has no android:icon resource")
-
-          # Resolve the manifest resource ID through apktool's public resource table.
           resource_name = None
           if icon_ref.startswith("@0x"):
               wanted = icon_ref[1:].lower()
@@ -91,48 +99,33 @@ jobs:
               resource_name = icon_ref.rsplit("/", 1)[1].split(":", 1)[-1]
           if not resource_name:
               raise SystemExit(f"Could not resolve manifest icon reference: {icon_ref}")
-
-          # Resolve the resource name to its actual file(s), including adaptive-icon XML.
           matches = [p for p in (root / "res").rglob("*") if p.is_file() and p.stem == resource_name]
           if not matches:
               raise SystemExit(f"No decoded files found for launcher resource {resource_name}")
-
           source = Image.open("ic_launcher.png").convert("RGBA")
           replaced = []
+          def replace_bitmap(bitmap):
+              with Image.open(bitmap) as old:
+                  size = old.size
+              out = source.resize(size, Image.Resampling.LANCZOS)
+              suffix = bitmap.suffix.lower()
+              if suffix == ".webp": out.save(bitmap, "WEBP", lossless=True)
+              elif suffix in {".jpg", ".jpeg"}: out.convert("RGB").save(bitmap, "JPEG", quality=95)
+              else: out.save(bitmap, "PNG")
+              replaced.append(str(bitmap))
           for item in matches:
               if item.suffix.lower() in {".png", ".webp", ".jpg", ".jpeg"}:
-                  try:
-                      with Image.open(item) as old:
-                          size = old.size
-                      out = source.resize(size, Image.Resampling.LANCZOS)
-                      if item.suffix.lower() == ".webp":
-                          out.save(item, "WEBP", lossless=True)
-                      elif item.suffix.lower() in {".jpg", ".jpeg"}:
-                          out.convert("RGB").save(item, "JPEG", quality=95)
-                      else:
-                          out.save(item, "PNG")
-                      replaced.append(str(item))
-                  except Exception as exc:
-                      raise SystemExit(f"Cannot replace {item}: {exc}")
+                  replace_bitmap(item)
               elif item.suffix.lower() == ".xml":
                   text = item.read_text(encoding="utf-8")
                   refs = re.findall(r"@(?:drawable|mipmap)/([A-Za-z0-9_]+)", text)
                   for ref in refs:
                       for bitmap in (root / "res").rglob(ref + ".*"):
                           if bitmap.suffix.lower() in {".png", ".webp", ".jpg", ".jpeg"}:
-                              with Image.open(bitmap) as old:
-                                  size = old.size
-                              out = source.resize(size, Image.Resampling.LANCZOS)
-                              if bitmap.suffix.lower() == ".webp":
-                                  out.save(bitmap, "WEBP", lossless=True)
-                              elif bitmap.suffix.lower() in {".jpg", ".jpeg"}:
-                                  out.convert("RGB").save(bitmap, "JPEG", quality=95)
-                              else:
-                                  out.save(bitmap, "PNG")
-                              replaced.append(str(bitmap))
+                              replace_bitmap(bitmap)
           if not replaced:
-              raise SystemExit(f"Launcher resource {resource_name} resolved, but no bitmap target was found. Files: {[str(x) for x in matches]}")
-          print("Launcher bitmap resources replaced:")
+              raise SystemExit(f"Icon {resource_name} found but no bitmap target replaced: {[str(x) for x in matches]}")
+          print("Replaced launcher bitmaps:")
           print("\\n".join(replaced))
           PY
 
