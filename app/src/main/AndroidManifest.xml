@@ -10,6 +10,9 @@
         android:supportsRtl="true"
         android:hardwareAccelerated="true">
         <activity
+            android:name=".experiment.YoutubeExtractorTestActivity"
+            android:exported="false" />
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
