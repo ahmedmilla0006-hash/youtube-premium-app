@@ -22,14 +22,20 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install tools
+        shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y aapt imagemagick
-          mkdir -p "$ANDROID_HOME/build-tools"
+          sudo apt-get install -y aapt python3-pil
+          sdkmanager --install 'build-tools;35.0.0' 'platforms;android-35'
+          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
 
-      - name: Install apktool and Android build tools
+      - name: Install apktool
         shell: bash
         run: |
           set -euo pipefail
@@ -37,9 +43,6 @@ jobs:
           curl -fsSL "https://github.com/iBotPeaches/Apktool/releases/download/v${APKTOOL_VERSION}/apktool_${APKTOOL_VERSION}.jar" -o "$RUNNER_TEMP/apktool.jar"
           printf '#!/usr/bin/env bash\nexec java -jar "%s" "$@"\n' "$RUNNER_TEMP/apktool.jar" | sudo tee /usr/local/bin/apktool >/dev/null
           sudo chmod +x /usr/local/bin/apktool
-          sdkmanager --install 'build-tools;35.0.0' 'platforms;android-35' || true
-          test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/zipalign"
 
       - name: Download the original YouTube 20.40.45 APK
         shell: bash
@@ -58,39 +61,79 @@ jobs:
       - name: Decode original APK
         run: apktool d -f youtube-original.apk -o decoded
 
-      - name: Replace launcher artwork only
+      - name: Replace the launcher resource referenced by the manifest
         shell: bash
         run: |
           set -euo pipefail
           test -s ic_launcher.png
-          # Replace existing launcher bitmap resources while retaining their resource names.
           python3 - <<'PY'
           from pathlib import Path
           from PIL import Image
-          import io
-          src = Image.open('ic_launcher.png').convert('RGBA')
-          root = Path('decoded/res')
-          candidates = []
-          for p in root.rglob('*'):
-              if p.is_file() and ('launcher' in p.name.lower() or p.name.lower() in {'icon.png','icon.webp'}):
-                  if p.suffix.lower() in {'.png','.webp','.jpg','.jpeg'}:
-                      candidates.append(p)
-          if not candidates:
-              raise SystemExit('No launcher bitmap resources found; refusing to guess icon resource names.')
-          for p in candidates:
-              try:
-                  with Image.open(p) as old:
-                      size = old.size
-                  im = src.resize(size, Image.Resampling.LANCZOS)
-                  if p.suffix.lower() == '.webp':
-                      im.save(p, 'WEBP', quality=95, lossless=True)
-                  elif p.suffix.lower() in {'.jpg','.jpeg'}:
-                      im.convert('RGB').save(p, 'JPEG', quality=95)
-                  else:
-                      im.save(p, 'PNG')
-              except Exception as e:
-                  raise SystemExit(f'Failed replacing {p}: {e}')
-          print('Replaced launcher bitmap resources:', len(candidates))
+          import re, xml.etree.ElementTree as ET
+
+          root = Path("decoded")
+          manifest = ET.parse(root / "AndroidManifest.xml").getroot()
+          android = "{http://schemas.android.com/apk/res/android}"
+          icon_ref = manifest.find("application").get(android + "icon")
+          if not icon_ref:
+              raise SystemExit("Manifest has no android:icon resource")
+
+          # Resolve the manifest resource ID through apktool's public resource table.
+          resource_name = None
+          if icon_ref.startswith("@0x"):
+              wanted = icon_ref[1:].lower()
+              public = ET.parse(root / "res/values/public.xml").getroot()
+              for item in public.findall("public"):
+                  if item.get("id", "").lower() == wanted:
+                      resource_name = item.get("name")
+                      break
+          elif "/" in icon_ref:
+              resource_name = icon_ref.rsplit("/", 1)[1].split(":", 1)[-1]
+          if not resource_name:
+              raise SystemExit(f"Could not resolve manifest icon reference: {icon_ref}")
+
+          # Resolve the resource name to its actual file(s), including adaptive-icon XML.
+          matches = [p for p in (root / "res").rglob("*") if p.is_file() and p.stem == resource_name]
+          if not matches:
+              raise SystemExit(f"No decoded files found for launcher resource {resource_name}")
+
+          source = Image.open("ic_launcher.png").convert("RGBA")
+          replaced = []
+          for item in matches:
+              if item.suffix.lower() in {".png", ".webp", ".jpg", ".jpeg"}:
+                  try:
+                      with Image.open(item) as old:
+                          size = old.size
+                      out = source.resize(size, Image.Resampling.LANCZOS)
+                      if item.suffix.lower() == ".webp":
+                          out.save(item, "WEBP", lossless=True)
+                      elif item.suffix.lower() in {".jpg", ".jpeg"}:
+                          out.convert("RGB").save(item, "JPEG", quality=95)
+                      else:
+                          out.save(item, "PNG")
+                      replaced.append(str(item))
+                  except Exception as exc:
+                      raise SystemExit(f"Cannot replace {item}: {exc}")
+              elif item.suffix.lower() == ".xml":
+                  text = item.read_text(encoding="utf-8")
+                  refs = re.findall(r"@(?:drawable|mipmap)/([A-Za-z0-9_]+)", text)
+                  for ref in refs:
+                      for bitmap in (root / "res").rglob(ref + ".*"):
+                          if bitmap.suffix.lower() in {".png", ".webp", ".jpg", ".jpeg"}:
+                              with Image.open(bitmap) as old:
+                                  size = old.size
+                              out = source.resize(size, Image.Resampling.LANCZOS)
+                              if bitmap.suffix.lower() == ".webp":
+                                  out.save(bitmap, "WEBP", lossless=True)
+                              elif bitmap.suffix.lower() in {".jpg", ".jpeg"}:
+                                  out.convert("RGB").save(bitmap, "JPEG", quality=95)
+                              else:
+                                  out.save(bitmap, "PNG")
+                              replaced.append(str(bitmap))
+          if not replaced:
+              raise SystemExit(f"Launcher resource {resource_name} resolved, but no bitmap target was found. Files: {[str(x) for x in matches]}")
+          print("Launcher bitmap resources replaced:")
+          print("\\n".join(replaced))
           PY
 
       - name: Rebuild with custom application ID
