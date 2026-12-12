@@ -2260,8 +2260,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        // Pause WebView timers/media cleanly when Y Premium leaves the foreground.
-        playerWeb?.onPause()
+        // Background playback experiment: do not pause WebView media when Activity loses foreground.
         super.onPause()
     }
 
